@@ -232,6 +232,15 @@ class TestUpdateSyncsDashboard(InstalledHome):
         self.run_update_sync()
         assert sorted(self.manifest_names()) == sorted(shell_array("update.sh", "DASHBOARD_FILES"))
 
+    def test_update_records_checksums_when_nothing_changed(self):
+        # A second update with identical sources must not drop manifest entries:
+        # a manifest with only one file made dashboard_file_is_ours fall back
+        # to a content compare, so a stale index.html (inline onclick
+        # handlers blocked by the CSP) survived an update untouched.
+        self.run_update_sync()
+        self.run_update_sync()
+        assert sorted(self.manifest_names()) == sorted(shell_array("update.sh", "DASHBOARD_FILES"))
+
     def test_update_replaces_a_file_it_installed_earlier(self):
         source = self.fake_clone()
         (source / "index.html").write_text("old page")
