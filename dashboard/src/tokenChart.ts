@@ -4,8 +4,9 @@ const MIN_GAP_MS = 10 * 60 * 1000;
 const GAP_FACTOR = 3;
 const LABEL_LINE_PX = 14;
 const END_LABEL_ROOM_PX = 170;
-const DROP_DOTS = [0, 5];
 const DROP_RING_PX = 8;
+const DROP_MIN_PX = 12;
+const DROP_CHIP_GAP_PX = 14;
 const NICE_STEPS_MIN = [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080];
 
 interface SeriesPoint {
@@ -88,7 +89,7 @@ function readingPoints(points: TrajectoryPoints[]): SeriesPoint[] {
 
 /**
  * A compaction is two exact points: the size it started at and the size it left.
- * The null between them keeps Chart.js from drawing the drop; the overlay draws it dotted.
+ * The null between them keeps Chart.js from drawing the drop; the overlay draws it as a cliff.
  */
 function compactionPoints(m: CompactionMarker): SeriesPoint[] {
   const top: SeriesPoint = { x: m.ts * 1000, y: m.before, marker: m, role: 'before' };
@@ -162,8 +163,7 @@ function fallbackSeries(timeline: TimelineData): SessionSeries[] {
 }
 
 function pointRadius(p: SeriesPoint): number {
-  if (p.role === 'before') return 6;
-  if (p.role === 'after') return 0;
+  if (p.role === 'before' || p.role === 'after') return 6;
   return 2.5;
 }
 
@@ -194,7 +194,7 @@ function datasetFor(s: SessionSeries, surface: string): ChartDataset {
     hidden: hiddenBySession.get(s.id) ?? false,
     pointRadius: s.points.map(pointRadius),
     pointHoverRadius: s.points.map((p: SeriesPoint) => pointRadius(p) + 2),
-    pointHitRadius: 10,
+    pointHitRadius: s.points.map((p: SeriesPoint) => (p.role === 'before' || p.role === 'after' ? 16 : 10)),
     pointStyle: s.points.map(pointStyle),
     pointBackgroundColor: s.points.map((p: SeriesPoint) => pointFill(p, s.color, surface)),
     pointBorderColor: s.points.map((p: SeriesPoint) => pointBorder(p, s.color, surface)),
@@ -267,7 +267,6 @@ function drawReferenceLine(c: ChartInstance, value: number | undefined, name: st
   ctx.strokeStyle = cssVar('--text-secondary');
   ctx.globalAlpha = 0.6;
   ctx.lineWidth = 1;
-  ctx.setLineDash([4, 4]);
   ctx.beginPath();
   ctx.moveTo(chartArea.left, y);
   ctx.lineTo(chartArea.right, y);
@@ -275,63 +274,87 @@ function drawReferenceLine(c: ChartInstance, value: number | undefined, name: st
   ctx.globalAlpha = 1;
   ctx.fillStyle = cssVar('--text-secondary');
   ctx.font = '11px ' + cssVar('--font-mono');
-  ctx.textAlign = 'right';
-  ctx.fillText(name + ' ' + shortTokens(value), chartArea.right - 4, y - 4);
+  ctx.textAlign = 'left';
+  ctx.fillText(name + ' ' + shortTokens(value), chartArea.left + 4, y - 4);
   ctx.restore();
 }
 
-function drawDrop(c: ChartInstance, m: CompactionMarker): void {
-  if (m.after == null) return;
-  const { ctx } = c;
-  const x = c.scales.x.getPixelForValue(m.ts * 1000);
-  ctx.beginPath();
-  ctx.moveTo(x, c.scales.y.getPixelForValue(m.before) + DROP_RING_PX);
-  ctx.lineTo(x, c.scales.y.getPixelForValue(m.after));
-  ctx.stroke();
+function deltaChipText(m: CompactionMarker): string {
+  if (m.after == null) return '';
+  const cause = m.by === 'auto' ? 'auto' : m.by === 'manual' ? 'manual' : m.by === 'ctx-guard' ? 'ctx-guard' : 'drop';
+  return '−' + shortTokens(m.before - m.after) + ' · ' + cause;
 }
 
-/** Each compaction drop is drawn as a line of round dots, so it reads apart from the token trend. */
+/**
+ * A compaction is an event, not a measurement: a solid accent cliff with an
+ * arrowhead at the bottom and a delta chip at the midpoint, so it reads as
+ * "it fell here, by this much" without tracing a dotted column.
+ */
+function drawDrop(c: ChartInstance, m: CompactionMarker, chips: Array<{ x: number; y: number }>): void {
+  if (m.after == null) return;
+  const { ctx, chartArea } = c;
+  const x = c.scales.x.getPixelForValue(m.ts * 1000);
+  const yTop = c.scales.y.getPixelForValue(m.before) + DROP_RING_PX;
+  const yBottom = Math.max(c.scales.y.getPixelForValue(m.after) - DROP_RING_PX, yTop + DROP_MIN_PX);
+  const accent = cssVar('--accent');
+  ctx.save();
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x, yTop);
+  ctx.lineTo(x, yBottom);
+  ctx.stroke();
+  // Arrowhead pointing down into the after point.
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.moveTo(x - 5, yBottom - 8);
+  ctx.lineTo(x + 5, yBottom - 8);
+  ctx.lineTo(x, yBottom);
+  ctx.closePath();
+  ctx.fill();
+  // Delta chip at the midpoint, staggered right when chips overlap.
+  const text = deltaChipText(m);
+  if (text) {
+    ctx.font = '600 11px ' + cssVar('--font-mono');
+    const w = ctx.measureText(text).width + 12;
+    const h = 18;
+    const midY = (yTop + yBottom) / 2;
+    let chipX = x + DROP_CHIP_GAP_PX;
+    let stagger = 0;
+    while (chips.some((p) => Math.abs(p.x - chipX) < w + 8 && Math.abs(p.y - midY) < h + 4)) {
+      stagger++;
+      chipX = x + DROP_CHIP_GAP_PX + stagger * (w + 8);
+    }
+    if (chipX + w > chartArea.right) chipX = x - DROP_CHIP_GAP_PX - w;
+    const chipY = midY - h / 2;
+    ctx.fillStyle = cssVar('--surface');
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(chipX, chipY, w, h, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = cssVar('--text-primary');
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, chipX + 6, midY + 0.5);
+    chips.push({ x: chipX, y: midY });
+  }
+  ctx.restore();
+}
+
 function drawCompactionDrops(c: ChartInstance, series: SessionSeries[]): void {
   const { ctx, chartArea } = c;
   ctx.save();
   ctx.beginPath();
   ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
   ctx.clip();
-  ctx.lineWidth = 2.5;
-  ctx.lineCap = 'round';
-  ctx.setLineDash(DROP_DOTS);
+  const chips: Array<{ x: number; y: number }> = [];
   visibleSeries(c, series).forEach((s: SessionSeries) => {
-    ctx.strokeStyle = s.color;
     s.markers.forEach((m: CompactionMarker) => {
-      drawDrop(c, m);
+      drawDrop(c, m, chips);
     });
-  });
-  ctx.restore();
-}
-
-function latestMarker(s: SessionSeries): CompactionMarker | undefined {
-  return s.markers.length ? s.markers[s.markers.length - 1] : undefined;
-}
-
-/** Only the latest compaction of each line carries a printed label; the rest are on hover. */
-function drawLatestCompactionLabels(c: ChartInstance, series: SessionSeries[]): void {
-  const { ctx, chartArea } = c;
-  const taken: Array<{ x: number; y: number }> = [];
-  ctx.save();
-  ctx.fillStyle = cssVar('--text-primary');
-  ctx.font = '600 11px ' + cssVar('--font-mono');
-  ctx.textAlign = 'center';
-  visibleSeries(c, series).forEach((s: SessionSeries) => {
-    const m = latestMarker(s);
-    if (!m) return;
-    const x = c.scales.x.getPixelForValue(m.ts * 1000);
-    const y = Math.max(chartArea.top + 10, c.scales.y.getPixelForValue(m.before) - 12);
-    const clash = taken.some(
-      (t: { x: number; y: number }) => Math.abs(t.x - x) < 70 && Math.abs(t.y - y) < LABEL_LINE_PX,
-    );
-    if (clash || x < chartArea.left || x > chartArea.right) return;
-    ctx.fillText(markerSummary(m), x, y);
-    taken.push({ x, y });
   });
   ctx.restore();
 }
@@ -355,6 +378,7 @@ function spreadLabels(ys: number[], top: number, bottom: number): number[] {
 
 /** Each line is named at its end, so the reader does not match colors against a legend. */
 function drawEndLabels(c: ChartInstance, series: SessionSeries[]): void {
+  if (c.width < 480) return;
   const { ctx, chartArea } = c;
   const shown = visibleSeries(c, series)
     .map((s: SessionSeries) => ({ s, last: lastReading(s) }))
@@ -396,7 +420,6 @@ const overlayPlugin = {
     drawReferenceLine(c, drawn.stats.thresholds?.threshold, 'Threshold');
     drawReferenceLine(c, drawn.stats.thresholds?.ceiling, 'Ceiling');
     drawCompactionDrops(c, drawn.series);
-    drawLatestCompactionLabels(c, drawn.series);
     drawEndLabels(c, drawn.series);
   },
 };
@@ -490,6 +513,12 @@ export function renderTokenChart(
   const series = seriesFor(timeline);
   const key = keyFor(series);
   drawn = { series, stats };
+  const markers = timeline.compaction_markers ?? [];
+  const latest = markers[markers.length - 1];
+  canvas.setAttribute(
+    'aria-label',
+    markers.length ? markers.length + ' compactions, latest ' + markerDetail(latest) : 'No compactions yet',
+  );
   if (chart && key === chartKey) {
     updateInPlace(chart, series, stats);
     return;
