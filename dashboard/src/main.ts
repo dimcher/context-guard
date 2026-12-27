@@ -259,6 +259,28 @@ function updateRecallCard(set: (id: string, val: string | number) => void, recal
   requireElement('recall-card').classList.toggle('stat-card-empty', view.empty);
 }
 
+function updateCurrentCard(set: (id: string, val: string | number) => void, timeline: TimelineData): void {
+  const trajectories = timeline.session_trajectories ?? {};
+  const status = timeline.session_status ?? {};
+  const markers = timeline.compaction_markers ?? [];
+  let best: { id: string; tokens: number; ts: number } | null = null;
+  for (const [id, points] of Object.entries(trajectories)) {
+    if (status[id] !== 'active' && status[id] !== 'idle') continue;
+    if (!points.length) continue;
+    const last = points[points.length - 1];
+    if (!best || last.tokens > best.tokens) best = { id, tokens: last.tokens, ts: last.ts };
+  }
+  if (!best) {
+    set('stat-current', '—');
+    set('stat-current-detail', 'No live sessions');
+    return;
+  }
+  set('stat-current', formatNumber(best.tokens));
+  const m = markers.find((mk) => mk.session_id === best.id && Math.abs(mk.ts - best.ts) < 2 && mk.after != null);
+  const name = timeline.session_labels?.[best.id] ?? best.id.slice(0, 4);
+  set('stat-current-detail', m ? '▼ −' + formatNumber(m.before - (m.after ?? 0)) + ' just compacted · ' + name : name);
+}
+
 function updateStats(s: StatsData, timeline: TimelineData): void {
   const set = (id: string, val: string | number): void => {
     const el = requireElement(id);
@@ -277,6 +299,7 @@ function updateStats(s: StatsData, timeline: TimelineData): void {
   set('stat-idle-detail', s.idle_compact.confirmed + '/' + s.idle_compact.sent + ' confirmed');
   set('stat-total-savings', formatNumber(s.compaction.total_savings));
   set('stat-avg-savings', 'Max: ' + formatNumber(s.compaction.max_savings));
+  updateCurrentCard(set, timeline);
   updateRecallCard(set, s.recall);
 
   // Update date range indicator from timeline data

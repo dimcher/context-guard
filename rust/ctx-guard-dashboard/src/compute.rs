@@ -750,14 +750,22 @@ fn add_post_compaction_points(o: &mut Outcomes) {
         let Some(points) = o.trajectories.get_mut(sid) else {
             continue;
         };
-        let Some(last) = points.last() else { continue };
-        let post_num = Num::Int(post.clone());
-        if ts.num.ge(&last.ts.num) && post_num.lt(&last.tokens.num) {
-            points.push(Point {
-                ts: ts.clone(),
-                tokens: computed(post_num),
-            });
+        if points.is_empty() {
+            continue;
         }
+        let post_num = Num::Int(post.clone());
+        // Skip only when the trajectory already ends at or below the
+        // post-compaction value; otherwise insert in sorted order so a
+        // reading taken after the compaction stays last, and the drop is
+        // reflected even when the compaction is not the newest event.
+        if points.last().is_some_and(|p| p.tokens.num.le(&post_num)) {
+            continue;
+        }
+        points.push(Point {
+            ts: ts.clone(),
+            tokens: computed(post_num),
+        });
+        sort_trajectory(points);
     }
 }
 
