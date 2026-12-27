@@ -276,14 +276,9 @@ function updateCurrentCard(set: (id: string, val: string | number) => void, time
     return;
   }
   set('stat-current', formatNumber(best.tokens));
-  const m = markers.find(
-    (mk) => mk.session_id === best.id && Math.abs(mk.ts - best.ts) < 2 && mk.after != null,
-  );
+  const m = markers.find((mk) => mk.session_id === best.id && Math.abs(mk.ts - best.ts) < 2 && mk.after != null);
   const name = timeline.session_labels?.[best.id] ?? best.id.slice(0, 4);
-  set(
-    'stat-current-detail',
-    m ? '▼ −' + formatNumber(m.before - (m.after ?? 0)) + ' just compacted · ' + name : name,
-  );
+  set('stat-current-detail', m ? '▼ −' + formatNumber(m.before - (m.after ?? 0)) + ' just compacted · ' + name : name);
 }
 
 function updateStats(s: StatsData, timeline: TimelineData): void {

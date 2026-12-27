@@ -429,8 +429,16 @@ def _add_post_compaction_points(
     instead, unless a real reading came later."""
     for sid, (ts, post) in last_compaction.items():
         points = trajectories.get(sid)
-        if points and ts >= points[-1]["ts"] and post < points[-1]["tokens"]:
-            points.append({"ts": ts, "tokens": post})
+        if not points:
+            continue
+        # Skip only when the trajectory already ends at or below the
+        # post-compaction value; otherwise insert in sorted order so a
+        # reading taken after the compaction stays last, and the drop is
+        # reflected even when the compaction is not the newest event.
+        if points[-1]["tokens"] <= post:
+            continue
+        points.append({"ts": ts, "tokens": post})
+        points.sort(key=lambda point: point["ts"])
 
 
 SESSION_STATE_CACHE_SECONDS = 5
