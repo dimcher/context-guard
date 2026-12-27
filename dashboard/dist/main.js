@@ -530,7 +530,7 @@
 		};
 		const markers = timeline.compaction_markers ?? [];
 		const latest = markers[markers.length - 1];
-		canvas.setAttribute("aria-label", markers.length ? markers.length + " compactions" + (latest ? ", latest " + markerDetail(latest) : "") : "No compactions yet");
+		canvas.setAttribute("aria-label", markers.length ? markers.length + " compactions, latest " + markerDetail(latest) : "No compactions yet");
 		if (chart && key === chartKey) {
 			updateInPlace(chart, series, stats);
 			return;
@@ -1459,8 +1459,8 @@
 		let best = null;
 		for (const [id, points] of Object.entries(trajectories)) {
 			if (status[id] !== "active" && status[id] !== "idle") continue;
+			if (!points.length) continue;
 			const last = points[points.length - 1];
-			if (!last) continue;
 			if (!best || last.tokens > best.tokens) best = {
 				id,
 				tokens: last.tokens,

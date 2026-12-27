@@ -266,8 +266,8 @@ function updateCurrentCard(set: (id: string, val: string | number) => void, time
   let best: { id: string; tokens: number; ts: number } | null = null;
   for (const [id, points] of Object.entries(trajectories)) {
     if (status[id] !== 'active' && status[id] !== 'idle') continue;
+    if (!points.length) continue;
     const last = points[points.length - 1];
-    if (!last) continue;
     if (!best || last.tokens > best.tokens) best = { id, tokens: last.tokens, ts: last.ts };
   }
   if (!best) {

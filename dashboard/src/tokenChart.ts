@@ -517,9 +517,7 @@ export function renderTokenChart(
   const latest = markers[markers.length - 1];
   canvas.setAttribute(
     'aria-label',
-    markers.length
-      ? markers.length + ' compactions' + (latest ? ', latest ' + markerDetail(latest) : '')
-      : 'No compactions yet',
+    markers.length ? markers.length + ' compactions, latest ' + markerDetail(latest) : 'No compactions yet',
   );
   if (chart && key === chartKey) {
     updateInPlace(chart, series, stats);
