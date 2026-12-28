@@ -41,6 +41,14 @@ rust_runs_here() {
 RUST_EXE=""
 ! rust_on_windows || RUST_EXE=".exe"
 
+# Git Bash can run with HOME pointing somewhere other than USERPROFILE; the
+# rustup proxy then looks for toolchains under the wrong HOME and cargo
+# reports no version at all. Point it at USERPROFILE's folders instead.
+if rust_on_windows && [ -n "${USERPROFILE:-}" ]; then
+    export RUSTUP_HOME="${RUSTUP_HOME:-$USERPROFILE/.rustup}"
+    export CARGO_HOME="${CARGO_HOME:-$USERPROFILE/.cargo}"
+fi
+
 rust_file() {
     echo "$1$RUST_EXE"
 }
