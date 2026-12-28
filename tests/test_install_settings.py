@@ -667,18 +667,19 @@ class TestUpdatePythonChoice(unittest.TestCase):
         full_env = {"PATH": os.environ["PATH"], **env}
         return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=full_env)
 
-    def test_recorded_interpreter_wins(self):
+    def test_named_python_wins(self):
         home = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: subprocess.run(["rm", "-r", str(home)]))
         (home / ".claude/context-guard").mkdir(parents=True)
         (home / ".claude/context-guard/python").write_text(sys.executable + "\n")
-        assert self.choose(home).stdout.strip() == sys.executable
+        assert self.choose(home, CTX_GUARD_PYTHON=sys.executable).stdout.strip() == sys.executable
 
-    def test_missing_record_falls_back_to_a_real_interpreter(self):
+    def test_no_named_python_means_no_python(self):
         home = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: subprocess.run(["rm", "-r", str(home)]))
-        chosen = self.choose(home).stdout.strip()
-        assert os.access(chosen, os.X_OK), chosen
+        result = self.choose(home)
+        assert result.returncode != 0
+        assert result.stdout.strip() == ""
 
     def test_install_and_update_try_the_same_interpreters(self):
         pattern = re.compile(r"^PYTHON_CANDIDATES=\(.*\)$", re.M)

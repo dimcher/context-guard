@@ -2192,7 +2192,10 @@ run_test_suite() {
     fi
     # The test suite is the one part that still needs Python; the hooks do not.
     local test_python
-    test_python=$(newest_python 2>/dev/null || true)
+    test_python="${PYTHON_BIN:-}"
+    if [ -z "$test_python" ]; then
+        test_python=$(newest_python 2>/dev/null || true)
+    fi
     if [ -z "$test_python" ]; then
         info "Test suite skipped: it needs Python 3 (the hooks do not)"
         return 0

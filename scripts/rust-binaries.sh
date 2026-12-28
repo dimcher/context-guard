@@ -152,7 +152,8 @@ rust_old_cargo_note() {
 }
 
 rust_cargo_available() {
-    command -v cargo >/dev/null 2>&1 && ! rust_cargo_too_old
+    # A rustup proxy with no default toolchain prints an error and no version.
+    [ -n "$(rust_cargo_version)" ] && ! rust_cargo_too_old
 }
 
 rust_build_binary() {
