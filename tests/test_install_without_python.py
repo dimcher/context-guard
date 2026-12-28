@@ -218,16 +218,18 @@ class NoPythonHarness(unittest.TestCase):
             link.symlink_to(sys.executable)
         return f"{self.tools}:{with_python}"
 
-    def run_script(self, script, *args, path=None):
+    def run_script(self, script, *args, path=None, extra_env=None):
         command = [str(self.tools / "bash"), str(self.clone / script), *args]
         env = self.env(path or str(self.tools))
+        if extra_env:
+            env.update(extra_env)
         return subprocess.run(command, capture_output=True, text=True, env=env, timeout=300)
 
-    def install(self, *args, path=None):
-        return self.run_script("install.sh", "--non-interactive", "--no-tray", *args, path=path)
+    def install(self, *args, path=None, extra_env=None):
+        return self.run_script("install.sh", "--non-interactive", "--no-tray", *args, path=path, extra_env=extra_env)
 
-    def update(self, path=None):
-        return self.run_script("update.sh", path=path)
+    def update(self, path=None, extra_env=None):
+        return self.run_script("update.sh", path=path, extra_env=extra_env)
 
     def commands(self):
         hooks = json.loads(self.settings.read_text()).get("hooks", {})
@@ -334,8 +336,9 @@ class TestInstallWithoutPython(NoPythonHarness):
         self.settings.write_bytes(original)
         result = self.install()
         assert result.returncode != 0
-        assert "install Python 3" in result.stdout + result.stderr
-        assert "Rust" in result.stdout + result.stderr
+        assert "gh auth login" in result.stdout + result.stderr
+        assert "CTX_GUARD_ALLOW_UNVERIFIED" in result.stdout + result.stderr
+        assert "install Rust" in result.stdout + result.stderr
         assert self.settings.read_bytes() == original
         assert list(self.settings.parent.glob("settings.json.bak.*")) == []
 
@@ -367,7 +370,7 @@ class TestUpdateWithoutPython(NoPythonHarness):
     def test_update_with_python_switches_to_the_python_commands(self):
         self.settings.write_text("{}\n")
         (self.bin_dir / "ctx-guard").unlink()
-        self.assert_ok(self.update(path=self.python_path()))
+        self.assert_ok(self.update(path=self.python_path(), extra_env={"CTX_GUARD_PYTHON": sys.executable}))
         commands = self.commands()
         assert len(commands) == PYTHON_HOOK_COMMANDS, commands
         assert all(COMPILED_ONLY.match(command) is None for command in commands)
@@ -425,7 +428,7 @@ class TestInstallWithPythonAfterNoPython(NoPythonHarness):
     def test_a_python_install_replaces_the_compiled_only_commands(self):
         self.publish()
         self.assert_ok(self.install())
-        result = self.install(path=self.python_path())
+        result = self.install(path=self.python_path(), extra_env={"CTX_GUARD_PYTHON": sys.executable})
         self.assert_ok(result)
         commands = self.commands()
         assert len(commands) == PYTHON_HOOK_COMMANDS, commands

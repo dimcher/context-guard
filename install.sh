@@ -151,8 +151,6 @@ preflight() {
 
     if is_windows; then
         ok "Windows (Git Bash) detected"
-    elif command -v python3 >/dev/null 2>&1 && ! is_macos_python_stub python3; then
-        ok "Python 3 found: $(python3 --version)"
     fi
     resolve_python
 
@@ -366,36 +364,30 @@ python_install_hint() {
     is_windows && printf '. Install Python 3 from https://www.python.org/downloads/windows/ and tick "Add python.exe to PATH"'
 }
 
-compiled_only_allowed() {
-    [ -z "${CTX_GUARD_PYTHON:-}" ]
-}
-
 use_compiled_only() {
     COMPILED_ONLY=true
     mkdir -p "$STATE_DIR"
     printf '\n' > "$STATE_DIR/python"
-    info "Python 3 not found: the hooks and the ctx-guard command will run as compiled binaries only"
+    info "Hooks will run as compiled Rust binaries only (set CTX_GUARD_PYTHON to use the Python hooks instead)"
 }
 
 resolve_python() {
+    # The hooks run as compiled Rust binaries by default. Python is only used
+    # when CTX_GUARD_PYTHON names an interpreter, as an opt-in fallback.
     if [ -n "${CTX_GUARD_PYTHON:-}" ]; then
         python_new_enough "$CTX_GUARD_PYTHON" \
             || fail "CTX_GUARD_PYTHON ($CTX_GUARD_PYTHON) is not a usable Python 3.10 or newer$(python_install_hint)"
         PYTHON_BIN=$(real_interpreter "$CTX_GUARD_PYTHON") || PYTHON_BIN=""
-    else
-        PYTHON_BIN=$(newest_python) || PYTHON_BIN=""
-    fi
-    if [ -z "$PYTHON_BIN" ] && compiled_only_allowed; then
-        use_compiled_only
+        [ -x "$PYTHON_BIN" ] || fail "Could not resolve a python3 interpreter path (got '$PYTHON_BIN')$(python_install_hint)"
+        mkdir -p "$STATE_DIR"
+        printf '%s\n' "$PYTHON_BIN" > "$STATE_DIR/python"
+        if [ -n "${VIRTUAL_ENV:-}" ]; then
+            warn "A virtualenv is active; hooks will use its base interpreter $PYTHON_BIN"
+        fi
+        ok "Hooks will run with $PYTHON_BIN"
         return 0
     fi
-    [ -x "$PYTHON_BIN" ] || fail "Could not resolve a python3 interpreter path (got '$PYTHON_BIN')$(python_install_hint)"
-    mkdir -p "$STATE_DIR"
-    printf '%s\n' "$PYTHON_BIN" > "$STATE_DIR/python"
-    if [ -n "${VIRTUAL_ENV:-}" ]; then
-        warn "A virtualenv is active; hooks will use its base interpreter $PYTHON_BIN"
-    fi
-    ok "Hooks will run with $PYTHON_BIN"
+    use_compiled_only
 }
 
 file_sha() {
@@ -1313,14 +1305,6 @@ missing_compiled_hooks() {
     echo "${missing[*]:-}"
 }
 
-python_source_hint() {
-    if is_windows; then
-        echo "https://www.python.org/downloads/windows/, ticking \"Add python.exe to PATH\""
-    else
-        echo "brew install python3, or your package manager"
-    fi
-}
-
 gh_source_hint() {
     if is_windows; then
         echo "winget install GitHub.cli"
@@ -1330,11 +1314,11 @@ gh_source_hint() {
 }
 
 compiled_fix_choices() {
-    echo "sign in to GitHub with gh auth login so the prebuilt hooks can be checked (get gh with: $(gh_source_hint)), install Python 3 ($(python_source_hint)), or install Rust (https://rustup.rs). CTX_GUARD_ALLOW_UNVERIFIED=1 uses the prebuilt hooks without the check"
+    echo "sign in to GitHub with gh auth login so the prebuilt hooks can be checked (get gh with: $(gh_source_hint)), or install Rust (https://rustup.rs). CTX_GUARD_ALLOW_UNVERIFIED=1 uses the prebuilt hooks without the check"
 }
 
 no_python_hint() {
-    echo "Python 3 was not found, so the hooks can only run compiled. $1. Do one of these, then run the installer again: $(compiled_fix_choices)"
+    echo "The compiled hooks could not be installed. $1. Do one of these, then run the installer again: $(compiled_fix_choices)"
 }
 
 rust_source_hint() {
@@ -1347,9 +1331,9 @@ rust_source_hint() {
 
 note_cargo_state() {
     if rust_cargo_too_old; then
-        warn "$(rust_old_cargo_note); without a prebuilt release the Python hooks run"
+        warn "$(rust_old_cargo_note); without a prebuilt release the compiled hooks cannot be installed"
     elif ! rust_cargo_available; then
-        info "cargo not found — without a prebuilt release the Python hooks run. Install with: $(rust_source_hint)"
+        info "cargo not found — without a prebuilt release the compiled hooks cannot be installed. Install with: $(rust_source_hint)"
     fi
 }
 
@@ -2113,7 +2097,7 @@ merge_settings() {
     CTX_GUARD_KEEP_HOOKS=$(kept_hook_names) settings_tool "$PYTHON_BIN" "$HOOKS_DIR/ctx_guard_settings.py" "$SETTINGS_FILE" "$HOOKS_DIR" "$PYTHON_BIN" || status=$?
     case "$status" in
         0) ok "settings.json updated (a changed file is backed up first)" ;;
-        127) fail "settings.json was not changed: neither ctx-guard-settings nor Python 3 could run. Install Python 3, then run the installer again" ;;
+        127) fail "settings.json was not changed: neither ctx-guard-settings nor the Python fallback could run. Run the installer again once the compiled hooks are installed" ;;
         *) fail "settings.json was not changed: it does not parse as JSON. Fix it, then run the installer again" ;;
     esac
 }
@@ -2204,11 +2188,18 @@ run_suite_without_installer_settings() {
 run_test_suite() {
     if is_windows; then
         info "Test suite skipped on Windows: it targets macOS and Linux"
-    elif $COMPILED_ONLY; then
-        info "Test suite skipped: it needs Python 3"
-    elif [ -d "$CLONE_DIR/tests" ]; then
+        return 0
+    fi
+    # The test suite is the one part that still needs Python; the hooks do not.
+    local test_python
+    test_python=$(newest_python 2>/dev/null || true)
+    if [ -z "$test_python" ]; then
+        info "Test suite skipped: it needs Python 3 (the hooks do not)"
+        return 0
+    fi
+    if [ -d "$CLONE_DIR/tests" ]; then
         info "Running test suite..."
-        if run_suite_without_installer_settings "$PYTHON_BIN" -m unittest discover -s "$CLONE_DIR/tests" -v 2>&1; then
+        if run_suite_without_installer_settings "$test_python" -m unittest discover -s "$CLONE_DIR/tests" -v 2>&1; then
             ok "All tests passed"
         else
             verify_failed "Some tests failed"
@@ -2328,16 +2319,16 @@ print_uninstall_hint() {
 
 print_no_python_note() {
     $COMPILED_ONLY || return 0
-    echo "Python 3 was not found: the hooks, context-base, context-guard-config, the web dashboard and"
+    echo "The hooks, context-base, context-guard-config, the web dashboard and"
     echo "the ctx-guard command run as compiled binaries. A ctx-guard subcommand whose tool has no compiled"
-    echo "build says it needs Python 3; install it and run the installer again to get the full set."
+    echo "build says it needs Python 3; set CTX_GUARD_PYTHON to use the Python hooks, or run the installer again to get the full set."
     echo ""
 }
 
 print_windows_compiled_hint() {
     is_windows || return 0
     [ ! -f "$BIN_DIR/ctx-guard-cli.exe" ] || return 0
-    echo "Compiled hooks: not installed, the Python hooks run. To get the faster compiled ones, do one of"
+    echo "Compiled hooks: not installed. To get them, do one of"
     echo "these, then run the install command again: gh auth login; set CTX_GUARD_ALLOW_UNVERIFIED=1 to"
     echo "skip the build check; or install or update Rust from https://rustup.rs (rustup update)."
     echo ""

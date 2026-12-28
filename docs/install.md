@@ -9,22 +9,22 @@ curl -fsSL https://raw.githubusercontent.com/dimcher/context-guard/master/instal
 ```
 
 The installer will:
-1. Check prerequisites (git; Python 3 if found; optionally iTerm2)
+1. Check prerequisites (git; optionally iTerm2)
 2. Ask which threshold preset to use (interactive mode)
 3. Copy hook scripts to `~/.claude/scripts/hooks/`
 4. Safely merge hook entries into `~/.claude/settings.json` (backs up first)
 5. Create state directories (`~/.claude/context-guard/signals/`)
 6. Verify the installation (hooks executable, syntax checks, settings wired, dry-run hooks). The test suite runs only with `--verify`
 
-### Without Python
+### Rust only
 
-Python 3 is optional on macOS, Linux and Windows. When the installer finds no usable `python3` and `CTX_GUARD_PYTHON` is not set, it installs the compiled hooks (prebuilt, or built with `cargo`) and wires each hook to its binary alone. If not every binary can be installed, it stops with a message to install Python 3 or Rust, and leaves `settings.json` as it was. `update.sh` and the uninstaller follow the same rules.
+The hooks and tools run as compiled Rust binaries. Python is not needed to install or run them: the installer gets the prebuilt binaries from the release (checked with a signed-in `gh`, or unverified with `CTX_GUARD_ALLOW_UNVERIFIED=1`) or builds them with `cargo`. If neither works, the install stops and leaves `settings.json` as it was. `update.sh` and the uninstaller follow the same rules.
 
-Without Python, `ctx-guard` runs as the compiled `ctx-guard-cli` when it was built, and each subcommand runs its compiled tool; `ctx-guard base` and `ctx-guard config` run the compiled `context-base` and `context-guard-config`. A subcommand with no compiled tool prints a short "needs Python 3" note. Without the compiled CLI, `ctx-guard` prints that note (`ctx-guard dashboard` still starts the compiled web dashboard), while `context-base` runs as its compiled binary from `~/.claude/scripts/bin`. `health-dashboard` and `calibrate-thresholds` run as compiled tools too. Only the test suite in the install check needs Python. The hooks themselves work the same. Install Python 3 later and run `update.sh` to switch to the full set.
+Set `CTX_GUARD_PYTHON` to a Python 3.10+ interpreter to use the Python hooks instead. Without the compiled CLI, `ctx-guard` prints a short "needs Python 3" note for subcommands with no compiled tool; `ctx-guard dashboard` still starts the compiled web dashboard. Only the test suite in the install check needs Python. Install Python 3 later and run `update.sh` with `CTX_GUARD_PYTHON` set to switch to the Python hooks.
 
 ### Windows
 
-Python 3 is optional (see Without Python above). For the full set of tools, install [Python 3](https://www.python.org/downloads/windows/) first and tick "Add python.exe to PATH". Then paste this into CMD, PowerShell, Windows Terminal or the Win+R box:
+Python is not needed on Windows either: the hooks run as compiled `.exe` files. For the full set of tools, install [Python 3](https://www.python.org/downloads/windows/) first and tick "Add python.exe to PATH", then set `CTX_GUARD_PYTHON` to use the Python hooks instead. Then paste this into CMD, PowerShell, Windows Terminal or the Win+R box:
 
 ```
 powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/dimcher/context-guard/master/install.ps1 | iex"
@@ -42,7 +42,7 @@ Do not run that one in CMD or PowerShell: there `bash` starts WSL, and it fails 
 
 To uninstall, set `CTX_GUARD_INSTALL_ARGS=--uninstall` before the one-line command: `set CTX_GUARD_INSTALL_ARGS=--uninstall` in CMD, `$env:CTX_GUARD_INSTALL_ARGS='--uninstall'` in PowerShell (there `set` makes a PowerShell variable, which the installer never sees). Clear it afterwards, or the next run in that window uninstalls again. With a saved copy of the script, run `powershell -ExecutionPolicy Bypass -File .\install.ps1 --uninstall`: Windows does not run a downloaded `.ps1` by default. Running it again updates. Without Python the compiled hooks do all the work. A `python3` command is not needed: a python.org install with only `python.exe` works. The hooks go into `%USERPROFILE%\.claude`, the folder Claude Code reads, even when Git Bash's `HOME` points somewhere else.
 
-Run interactively, `install.ps1` first offers to install the GitHub CLI with winget and to sign in. The prebuilt Rust hooks and the tray app are only used once `gh` can check that the release built them; without that the Python hooks run and the tray app is skipped. Answer `n` to skip, or set `CTX_GUARD_NO_GH=1`.
+Run interactively, `install.ps1` first offers to install the GitHub CLI with winget and to sign in. The prebuilt Rust hooks and the tray app are only used once `gh` can check that the release built them; without that the prebuilt hooks are used without the check (`CTX_GUARD_ALLOW_UNVERIFIED=1`). Answer `n` to skip, or set `CTX_GUARD_NO_GH=1`.
 
 The installer puts `%USERPROFILE%\.claude\scripts\bin` on your Windows user PATH and writes `ctx-guard.cmd` there, so `ctx-guard` runs in CMD, PowerShell and Git Bash. Open a new window after the install. `--no-path` (or `CTX_GUARD_NO_PATH=1`) skips the PATH change; then run `%USERPROFILE%\.claude\scripts\bin\ctx-guard.cmd`. To see the web dashboard, run `ctx-guard dashboard start` and open http://127.0.0.1:8765.
 
@@ -60,7 +60,7 @@ The tray app is installed by `install.sh` too, as `%LOCALAPPDATA%\Programs\CtxGu
 - **`claude` fails with "running scripts is disabled on this system"**: npm installs Claude Code as `claude.ps1`, and PowerShell blocks scripts by default. This is not from ctx-guard. Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once (no admin needed), answer `Y`, then run `claude` again. Or run `claude.cmd`, which works with no policy change.
 - **`ctx-guard` is not found**: open a new window after the install, so it reads the new PATH.
 - **The install summary shows `?` boxes instead of check marks**: the old PowerShell window's font has no check mark. Everything listed is installed.
-- **"Compiled hooks: not installed"**: the Python hooks run instead; they work, just a bit slower. Run `gh auth login`, then the install command again, to get the compiled ones.
+- **"Compiled hooks: not installed"**: the compiled hooks could not be installed. Run `gh auth login`, then the install command again, to get the compiled ones.
 
 Inside WSL it works the same way, as long as Claude Code also runs inside WSL. The native Windows app does not read hooks installed in WSL.
 

@@ -559,11 +559,13 @@ newest_python() {
 }
 
 choose_python() {
+  # Python is only used when CTX_GUARD_PYTHON names an interpreter; otherwise
+  # the compiled Rust hooks do all the work.
   if [ -n "${CTX_GUARD_PYTHON:-}" ]; then
     python_new_enough "$CTX_GUARD_PYTHON" || return 1
     real_interpreter "$CTX_GUARD_PYTHON"
   else
-    recorded_python || newest_python
+    return 1
   fi
 }
 
@@ -604,7 +606,7 @@ record_python() {
 report_rewire() {
   case "$1" in
     0) ok "settings.json hook entries refreshed (a changed file is backed up first)" ;;
-    127) warn "No python3 and no ctx-guard-settings binary found, so settings.json was not refreshed" ;;
+    127) warn "No ctx-guard-settings binary found, so settings.json was not refreshed" ;;
     *) warn "settings.json does not parse, so new hooks (bash-budget, output-budget) are NOT wired; fix it and run update.sh again" ;;
   esac
 }
@@ -653,16 +655,8 @@ gh_source_hint() {
   fi
 }
 
-python_source_hint() {
-  if is_windows; then
-    echo "https://www.python.org/downloads/windows/, ticking \"Add python.exe to PATH\""
-  else
-    echo "brew install python3, or your package manager"
-  fi
-}
-
 compiled_fix_choices() {
-  echo "sign in to GitHub with gh auth login so the prebuilt hooks can be checked (get gh with: $(gh_source_hint)), install Python 3 ($(python_source_hint)), or install Rust (https://rustup.rs). CTX_GUARD_ALLOW_UNVERIFIED=1 uses the prebuilt hooks without the check"
+  echo "sign in to GitHub with gh auth login so the prebuilt hooks can be checked (get gh with: $(gh_source_hint)), or install Rust (https://rustup.rs). CTX_GUARD_ALLOW_UNVERIFIED=1 uses the prebuilt hooks without the check"
 }
 
 require_compiled_hooks() {
@@ -670,7 +664,7 @@ require_compiled_hooks() {
   compiled_only || return 0
   missing=$(missing_compiled_hooks)
   [ -n "$missing" ] || return 0
-  echo -e "${RED}[FAIL]${NC} Python 3 was not found and these compiled hooks could not be installed: $missing. settings.json was left as is. Do one of these, then run update.sh again: $(compiled_fix_choices)" >&2
+  echo -e "${RED}[FAIL]${NC} These compiled hooks could not be installed: $missing. settings.json was left as is. Do one of these, then run update.sh again: $(compiled_fix_choices)" >&2
   exit 1
 }
 
@@ -685,9 +679,9 @@ load_rust_helpers() {
 refresh_rust_binaries() {
   load_rust_helpers || return 0
   if rust_cargo_too_old; then
-    warn "$(rust_old_cargo_note); only prebuilt hooks can be installed, otherwise the Python hooks run"
+    warn "$(rust_old_cargo_note); only prebuilt hooks can be installed"
   elif ! rust_cargo_available; then
-    info "cargo not found, so only prebuilt hooks can be installed; otherwise the Python hooks run"
+    info "cargo not found, so only prebuilt hooks can be installed"
   fi
   local dashboard_before
   dashboard_before=$(compiled_dashboard_sha)

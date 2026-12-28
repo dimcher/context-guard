@@ -11,7 +11,8 @@ From CMD, Git Bash or the Run box:
 
 When Git Bash is missing it installs Git for Windows with winget, unless CTX_GUARD_NO_WINGET=1.
 Before an interactive install it offers to get the GitHub CLI (with winget) and sign in, so the
-prebuilt Rust hooks and the tray app can be checked and used instead of Python. CTX_GUARD_NO_GH=1 skips that.
+prebuilt Rust hooks and the tray app can be checked. Without a signed-in gh the prebuilt hooks
+are used without the attestation check. CTX_GUARD_NO_GH=1 skips that.
 Arguments go to install.sh. Under "irm | iex" there are none; set CTX_GUARD_INSTALL_ARGS
 (for example "--uninstall": `set` in CMD, $env: in PowerShell) instead. CTX_GUARD_INSTALL_URL replaces the install.sh address.
 Git Bash is found from CLAUDE_CODE_GIT_BASH_PATH, git on PATH, the Git for Windows registry key,
@@ -149,8 +150,9 @@ function Connect-GitHubCli($gh) {
 }
 
 function Write-GitHubSkipped {
-    Write-Host '[INFO] Without a signed-in gh the installer uses the Python hooks and skips the tray app.' -ForegroundColor Cyan
-    Write-Host '       To get the faster prebuilt hooks later: winget install GitHub.cli, gh auth login, then run this again.'
+    Write-Host '[INFO] Without a signed-in gh the installer uses the prebuilt hooks without the attestation check (CTX_GUARD_ALLOW_UNVERIFIED=1).' -ForegroundColor Cyan
+    Write-Host '       To check them instead: winget install GitHub.cli, gh auth login, then run this again.'
+    $env:CTX_GUARD_ALLOW_UNVERIFIED = '1'
 }
 
 function Initialize-GitHubForPrebuilt($installArgs) {

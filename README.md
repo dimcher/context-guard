@@ -31,7 +31,7 @@ Homebrew:
 brew install dimcher/tap/context-guard
 ```
 
-The installer copies the hooks under `~/.claude` and wires them into `~/.claude/settings.json` (it backs the file up first). Python 3 is optional on macOS, Linux and Windows: without it the compiled hooks and tools (including the health dashboard and calibration) are installed. Only the test suite needs Python.
+The installer copies the hooks under `~/.claude` and wires them into `~/.claude/settings.json` (it backs the file up first). The hooks and tools run as compiled Rust binaries; Python is not needed. Only the test suite needs Python (set `CTX_GUARD_PYTHON` to use the Python hooks instead).
 
 Then run `/ctx-status` in Claude Code to check it works. The footer also shows a live `ctx NN% · used/total` statusline, and the installer prints a summary of what it changed (hooks, PATH, settings backup).
 
@@ -44,11 +44,11 @@ Update or uninstall — one command each, from any terminal:
 
 The tray app's Update button only swaps the tray app; `ctx-guard update` refreshes hooks, dashboard and tray together.
 
-For options, manual setup, Without Python and Windows details, see [docs/install.md](docs/install.md).
+For options, manual setup, Rust-only install and Windows details, see [docs/install.md](docs/install.md).
 
 ## Requirements
 
-Claude Code, installed and configured. Python 3.10+ is optional (see above). Auto-compaction types `/compact` into the terminal (iTerm2, Terminal.app, Ghostty, WezTerm, VS Code, …); on Windows Claude Code's own idle compaction runs instead.
+Claude Code, installed and configured. The hooks run as compiled Rust binaries; Python is not needed (only the test suite uses it). Auto-compaction types `/compact` into the terminal (iTerm2, Terminal.app, Ghostty, WezTerm, VS Code, …); on Windows Claude Code's own idle compaction runs instead.
 
 The hooks are Claude Code hook events, so they run inside Claude Code only. Copilot users get the same guidance through `.github/copilot-instructions.md` (Copilot CLI and VS Code Copilot read it automatically); the hooks themselves do not fire in Copilot.
 
@@ -72,7 +72,7 @@ The hooks are Claude Code hook events, so they run inside Claude Code only. Copi
 | Context warnings, Read and output budgets, stats, web dashboard | Yes | Yes | Yes |
 | Auto-compaction (`idle-compact`) | Yes | Yes | No (Claude Code's own) |
 | Menu bar app | Yes | No | No |
-| Compiled hooks (no Python needed) | Yes | Yes | Yes, except idle-compact |
+| Compiled hooks (Rust only) | Yes | Yes | Yes, except idle-compact |
 
 On Windows, Claude Code needs Git Bash. See [docs/install.md](docs/install.md#windows).
 
