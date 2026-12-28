@@ -6,6 +6,7 @@ All notable changes to context-guard are documented here.
 
 ### Changed
 - Renamed from `claude-ctx-guard` to `context-guard` (GitHub repo, Rust crate, Homebrew formula and tap). Old URLs redirect; the short `ctx-guard` CLI name, `CTX_GUARD_*` env vars and `ctx_guard_*` modules are unchanged.
+- History cleanup: every commit is authored by Dima Chernyshev only, with no AI co-author trailers; the `Generated with` line was also dropped from recent PR descriptions.
 
 ### Features
 - Homebrew: the formula no longer needs Python. It builds the compiled hooks and tools with cargo (every binary in `scripts/rust-binaries.list`), links them into `~/.claude/scripts/bin`, and writes `settings.json` with the compiled `ctx-guard-settings`, so the hooks run without Python and `ctx-guard` is the no-Python command. `brew upgrade` replaces the old Python hook entries in place, with no duplicates.
