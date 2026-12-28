@@ -197,7 +197,9 @@ jobs:
           wrong="$(cygpath -u "$RUNNER_TEMP")/wrong-home"
           mkdir -p "$home" "$wrong"
           echo "SMOKE_HOME=$home" >> "$GITHUB_ENV"
-          HOME="$wrong" USERPROFILE="$(cygpath -w "$home")" CTX_GUARD_NO_PATH=1 \
+          # USERPROFILE is overridden below, so name the real rustup folders first.
+          RUSTUP_HOME="$USERPROFILE/.rustup" CARGO_HOME="$USERPROFILE/.cargo" \
+            HOME="$wrong" USERPROFILE="$(cygpath -w "$home")" CTX_GUARD_NO_PATH=1 \
             CTX_GUARD_REEXEC=1 CTX_GUARD_CLONE_DIR="$GITHUB_WORKSPACE" bash install.sh
           test -f "$home/.claude/settings.json"
           test ! -e "$wrong/.claude"
