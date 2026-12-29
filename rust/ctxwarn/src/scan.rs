@@ -146,9 +146,7 @@ fn image_bytes_in_line(line: &str) -> i64 {
         match value {
             Value::Object(map) => {
                 if map.get("type").and_then(Value::as_str) == Some("image") {
-                    if let Some(Value::String(data)) = map
-                        .get("source")
-                        .and_then(|s| s.get("data"))
+                    if let Some(Value::String(data)) = map.get("source").and_then(|s| s.get("data"))
                     {
                         *total += data.len() as i64;
                     }

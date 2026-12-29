@@ -522,9 +522,7 @@ fn tail_lines(path: &Path, count: usize) -> Vec<String> {
 
 fn block_size(block: &Value) -> usize {
     if block.get("type") == Some(&json!("image")) {
-        if let Some(Value::String(data)) = block
-            .get("source")
-            .and_then(|source| source.get("data"))
+        if let Some(Value::String(data)) = block.get("source").and_then(|source| source.get("data"))
         {
             return data.len();
         }

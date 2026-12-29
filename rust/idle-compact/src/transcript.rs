@@ -144,7 +144,11 @@ pub fn image_bytes_since_compact(path: &str) -> R<i64> {
     let mut line = String::new();
     loop {
         line.clear();
-        if reader.read_line(&mut line).map_err(|error| io_text(&error, path))? == 0 {
+        if reader
+            .read_line(&mut line)
+            .map_err(|error| io_text(&error, path))?
+            == 0
+        {
             break;
         }
         let Some(entry) = parse_entry(&line) else {

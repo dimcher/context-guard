@@ -114,7 +114,9 @@ fn compaction_warning(
 }
 
 fn bytes_warning(ctx: &Context, cooldowns: &mut Map<String, Value>) -> Option<String> {
-    if ctx.image_bytes < 20_000_000 || is_cooled_down(cooldowns, "bytes", ctx.settings.cooldown_seconds) {
+    if ctx.image_bytes < 20_000_000
+        || is_cooled_down(cooldowns, "bytes", ctx.settings.cooldown_seconds)
+    {
         return None;
     }
     start_cooldown(cooldowns, "bytes");
@@ -122,7 +124,11 @@ fn bytes_warning(ctx: &Context, cooldowns: &mut Map<String, Value>) -> Option<St
     Some(format!(
         "Image/attachment bytes since last compact: {}MB of the 32MB per-request cap. {}",
         ctx.image_bytes / 1_000_000,
-        if strong { "Run /compact now, or esc twice to drop attachments." } else { "Consider /compact soon." }
+        if strong {
+            "Run /compact now, or esc twice to drop attachments."
+        } else {
+            "Consider /compact soon."
+        }
     ))
 }
 
