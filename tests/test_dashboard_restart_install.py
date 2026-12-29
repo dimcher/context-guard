@@ -2,6 +2,7 @@
 
 import contextlib
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -13,7 +14,11 @@ from pathlib import Path
 
 from test_dashboard_install import shell_functions
 
-BASH = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "bash"
+BASH = (
+    "C:/Program Files/Git/bin/bash.exe"
+    if os.name == "nt"
+    else (shutil.which("bash") or "/bin/bash")
+)
 
 
 def msys_path(p):
@@ -29,8 +34,9 @@ def msys_tmp_path(p):
     s = Path(p).as_posix()
     tmp = Path(tempfile.gettempdir()).as_posix()
     if s.startswith(tmp + "/"):
-        return "/tmp/" + s[len(tmp) + 1:]
+        return "/tmp/" + s[len(tmp) + 1 :]
     return msys_path(p)
+
 
 ROOT = Path(__file__).resolve().parent.parent
 HELPERS = ROOT / "scripts" / "dashboard-restart.sh"
@@ -116,7 +122,8 @@ class RestartHome(unittest.TestCase):
         script.write_text(LISTENER)
         proc = subprocess.Popen(
             [sys.executable, str(script), "--port", str(self.port)],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
         self.pids.append(proc.pid)
         self.wait_until_listening()
@@ -160,7 +167,8 @@ class RestartHome(unittest.TestCase):
     def spawn_orphan(self, command, folder):
         proc = subprocess.Popen(
             [BASH, "-c", f'cd "{folder}" && exec {command}'],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
         self.pids.append(proc.pid)
         self.wait_until_listening()
@@ -199,6 +207,12 @@ class RestartHome(unittest.TestCase):
                 return False
             ctypes.windll.kernel32.CloseHandle(handle)
             return True
+        try:
+            # Reap our own children first: a killed listener stays a zombie
+            # (kill(pid, 0) still succeeds) until the test process reaps it.
+            os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            pass
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
@@ -389,7 +403,8 @@ class TestStopForUninstall(RestartHome):
         script.write_text(LISTENER)
         proc = subprocess.Popen(
             [sys.executable, str(script), "--port", str(self.port)],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
         self.pids.append(proc.pid)
         self.wait_until_listening()
@@ -402,7 +417,8 @@ class TestStopForUninstall(RestartHome):
         hook.chmod(0o755)
         proc = subprocess.Popen(
             [BASH, str(hook), "--worker", "s1", "/t", "1", "tty"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
         self.pids.append(proc.pid)
         time.sleep(0.3)
@@ -439,9 +455,15 @@ class TestStopForUninstall(RestartHome):
         folder.mkdir(parents=True)
         # A process whose command line only mentions the worker, not one itself.
         proc = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(30)",
-             "idle-compact --worker ", str(folder) + "/"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            [
+                sys.executable,
+                "-c",
+                "import time; time.sleep(30)",
+                "idle-compact --worker ",
+                str(folder) + "/",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
         self.pids.append(proc.pid)
         self.run_shell("idle_compact_stop_workers")

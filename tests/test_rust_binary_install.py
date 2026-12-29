@@ -19,7 +19,11 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
-BASH = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "bash"
+BASH = (
+    "C:/Program Files/Git/bin/bash.exe"
+    if os.name == "nt"
+    else (shutil.which("bash") or "/bin/bash")
+)
 HELPERS = ROOT / "scripts/rust-binaries.sh"
 LOGGERS = 'info() { echo "INFO $*"; }\nok() { echo "OK $*"; }\nwarn() { echo "WARN $*"; }\n'
 

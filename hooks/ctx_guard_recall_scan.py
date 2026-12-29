@@ -27,9 +27,12 @@ MAX_SPILL_CHARS = 200_000
 MAX_TOOL_INPUT_CHARS = 1000
 HEAD_BYTES = 1024
 # The spill dir may mix separators on Windows (expanduser keeps the forward
-# slash after ~), so match each separator as either / or \.
+# slash after ~), so match each separator as either / or \. Keep a leading
+# separator when the dir is absolute, or the pattern would match mid-path.
+_spill_parts = [p for p in re.split(r"[\\/]+", ctx_guard_recall.SPILL_DIR) if p]
 SPILL_PATH = re.compile(
-    r"[\\/]".join(re.escape(part) for part in re.split(r"[\\/]+", ctx_guard_recall.SPILL_DIR) if part)
+    (r"[\\/]" if ctx_guard_recall.SPILL_DIR[:1] in ("/", "\\") else "")
+    + r"[\\/]".join(re.escape(part) for part in _spill_parts)
     + r"[\\/][\w.\-]*\w"
 )
 

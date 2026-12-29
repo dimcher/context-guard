@@ -13,7 +13,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-BASH = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "bash"
+BASH = (
+    "C:/Program Files/Git/bin/bash.exe"
+    if os.name == "nt"
+    else (shutil.which("bash") or "/bin/bash")
+)
 
 ROOT = Path(__file__).parent.parent
 SCRIPTS = ("install.sh", "update.sh")

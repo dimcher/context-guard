@@ -225,6 +225,11 @@ dashboard_pid_alive() {
             grep -q "\"$1\"" && return 0
         return 1
     fi
+    # A zombie still answers kill -0, so check /proc state too: a listener
+    # started by the test process is its child until reaped.
+    if [ -r "/proc/$1/stat" ] && [ "$(sed -n 's/.*) \([A-Z]\).*/\1/p' "/proc/$1/stat" 2>/dev/null)" = "Z" ]; then
+        return 1
+    fi
     kill -0 "$1" 2>/dev/null
 }
 

@@ -1949,7 +1949,7 @@ wtray_autostart_value() {
 wtray_autostart_is_ours() {
     local value
     value=$(wtray_autostart_value)
-    [ -n "$value" ] && [ "$(wtray_lower "${value//\\/\/}")" = "$(wtray_lower "$(wtray_run_data "$1")")" ]
+    [ -n "$value" ] && [ "$(wtray_lower "${value//\\/\/}")" = "$(wtray_lower "$(wtray_run_data "$1" | tr '\\' '/')")" ]
 }
 
 wtray_autostart_remove() {

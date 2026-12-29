@@ -15,7 +15,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from rust_parity import (
-
     HOOKS_DIR,
     ON_WINDOWS,
     STATE_REL,
@@ -27,7 +26,11 @@ from rust_parity import (
     skip_without,
 )
 
-BASH = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "bash"
+BASH = (
+    "C:/Program Files/Git/bin/bash.exe"
+    if os.name == "nt"
+    else (shutil.which("bash") or "/bin/bash")
+)
 
 if not ON_WINDOWS:
     import fcntl

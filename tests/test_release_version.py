@@ -14,7 +14,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-BASH = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "bash"
+BASH = (
+    "C:/Program Files/Git/bin/bash.exe"
+    if os.name == "nt"
+    else (shutil.which("bash") or "/bin/bash")
+)
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(REPO, "scripts", "next-version.sh")
@@ -313,12 +317,10 @@ class ReleaseScriptTests(unittest.TestCase):
         wrapper = (
             f"git() {{\n{shim}\n}}\n"
             f"curl() {{\n{curl_shim}\n}}\n"
-            "shasum() { shift 2; sha256sum \"$@\"; }\n"
+            'shasum() { shift 2; sha256sum "$@"; }\n'
             f". {RELEASE_SH.replace(chr(92), '/')} {' '.join(flags)} {version} msg"
         )
-        return subprocess.run(
-            [BASH, "-c", wrapper], capture_output=True, text=True, env=env
-        )
+        return subprocess.run([BASH, "-c", wrapper], capture_output=True, text=True, env=env)
 
     def tag_was_pushed(self):
         log = self.out / "git.log"

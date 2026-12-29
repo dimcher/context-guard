@@ -12,7 +12,11 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
-BASH = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "bash"
+BASH = (
+    "C:/Program Files/Git/bin/bash.exe"
+    if os.name == "nt"
+    else (shutil.which("bash") or "/bin/bash")
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -394,7 +398,11 @@ class TestAddBinDirToPath(unittest.TestCase):
         self.run_path("add_bin_dir_to_path")
         result = subprocess.run(
             [BASH, "-c", f'source "{self.home.as_posix()}/.zshrc"; echo "$PATH"'],
-            env={"HOME": self.home.as_posix(), "USERPROFILE": self.home.as_posix(), "PATH": "/usr/bin:/bin"},
+            env={
+                "HOME": self.home.as_posix(),
+                "USERPROFILE": self.home.as_posix(),
+                "PATH": "/usr/bin:/bin",
+            },
             capture_output=True,
             text=True,
             check=True,
@@ -506,7 +514,8 @@ class TestCtxGuardDashboardFromInstall(InstalledHome):
         launcher = launcher or self.bin / "ctx-guard"
         env = {
             **os.environ,
-            "HOME": str(self.home), "USERPROFILE": str(self.home),
+            "HOME": str(self.home),
+            "USERPROFILE": str(self.home),
             "BROWSER": "/usr/bin/true",
             "PATH": "/usr/bin:/bin",
         }
@@ -579,7 +588,12 @@ class TestCtxGuardDashboardFromInstall(InstalledHome):
 
     def test_ctx_guard_without_dashboard_files_says_so(self):
         self.install_ctx_guard()
-        env = {**os.environ, "HOME": str(self.home), "USERPROFILE": str(self.home), "PATH": "/usr/bin:/bin"}
+        env = {
+            **os.environ,
+            "HOME": str(self.home),
+            "USERPROFILE": str(self.home),
+            "PATH": "/usr/bin:/bin",
+        }
         result = subprocess.run(
             [sys.executable, str(self.bin / "ctx-guard"), "dashboard", "--port", str(free_port())],
             env=env,
@@ -696,7 +710,12 @@ class TestNoPythonStubDashboard(InstalledHome):
     def run_stub(self, *args, env=None):
         return subprocess.run(
             ["sh", str(ROOT / "bin" / "ctx-guard-no-python"), *args],
-            env={"HOME": str(self.home), "USERPROFILE": str(self.home), "PATH": "/usr/bin:/bin", **(env or {})},
+            env={
+                "HOME": str(self.home),
+                "USERPROFILE": str(self.home),
+                "PATH": "/usr/bin:/bin",
+                **(env or {}),
+            },
             capture_output=True,
             text=True,
             timeout=10,

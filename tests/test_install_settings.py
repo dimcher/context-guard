@@ -14,7 +14,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-BASH = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "bash"
+BASH = (
+    "C:/Program Files/Git/bin/bash.exe"
+    if os.name == "nt"
+    else (shutil.which("bash") or "/bin/bash")
+)
 
 
 def symlinks_work():
@@ -183,7 +187,11 @@ if __name__ == "__main__":
 
 
 def compiled_prefix(name, home=None):
-    binary = shlex.quote(os.path.join(home or os.path.expanduser("~"), ".claude/scripts/bin", name).replace(os.sep, "/"))
+    binary = shlex.quote(
+        os.path.join(home or os.path.expanduser("~"), ".claude/scripts/bin", name).replace(
+            os.sep, "/"
+        )
+    )
     return (
         f'[ "${{CTX_GUARD_COMPILED:-}}" != off ] && [ -x {binary} ] && '
         f"{{ {binary}; s=$?; [ $s -eq 126 ] || [ $s -eq 127 ] || exit $s; }}; "
@@ -191,7 +199,11 @@ def compiled_prefix(name, home=None):
 
 
 def old_compiled_prefix(name, home=None):
-    binary = shlex.quote(os.path.join(home or os.path.expanduser("~"), ".claude/scripts/bin", name).replace(os.sep, "/"))
+    binary = shlex.quote(
+        os.path.join(home or os.path.expanduser("~"), ".claude/scripts/bin", name).replace(
+            os.sep, "/"
+        )
+    )
     return f'[ "${{CTX_GUARD_COMPILED:-}}" != off ] && [ -x {binary} ] && exec {binary}; '
 
 
@@ -494,7 +506,12 @@ class TestCompiledSwitch(unittest.TestCase):
         sys.path.insert(0, str(Path(__file__).parent.parent / "hooks"))
         import ctx_guard_settings
 
-        full_env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "USERPROFILE": str(self.home), **env}
+        full_env = {
+            "PATH": os.environ["PATH"],
+            "HOME": str(self.home),
+            "USERPROFILE": str(self.home),
+            **env,
+        }
         old_home = os.environ.get("HOME")
         old_profile = os.environ.get("USERPROFILE")
         os.environ["HOME"] = str(self.home)
@@ -631,7 +648,12 @@ class TestCompiledOnlyCommand(unittest.TestCase):
                 os.environ["USERPROFILE"] = old_profile
 
     def run_hook(self, **env):
-        full_env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "USERPROFILE": str(self.home), **env}
+        full_env = {
+            "PATH": os.environ["PATH"],
+            "HOME": str(self.home),
+            "USERPROFILE": str(self.home),
+            **env,
+        }
         result = subprocess.run(
             [BASH, "-c", self.command()], capture_output=True, text=True, env=full_env
         )
@@ -744,9 +766,11 @@ class TestUpdatePythonChoice(unittest.TestCase):
             re.search(rf"^{name}\(\) \{{.*?^\}}", text, re.S | re.M).group(0)
             for name in ("is_windows", "mixed_path")
         )
-        return helpers + "\n" + text[
-            text.index("PYTHON_CANDIDATES=(") : text.index("rewire_settings() {")
-        ]
+        return (
+            helpers
+            + "\n"
+            + text[text.index("PYTHON_CANDIDATES=(") : text.index("rewire_settings() {")]
+        )
 
     def choose(self, home, **env):
         script = f'set -euo pipefail\nHOME="{home}"\n' + self.update_block() + "choose_python\n"
@@ -755,7 +779,7 @@ class TestUpdatePythonChoice(unittest.TestCase):
         shim_dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, shim_dir, ignore_errors=True)
         shim = shim_dir / "python3.13"
-        shim.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} \"$@\"\n")
+        shim.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
         shim.chmod(0o755)
         path = str(shim_dir) + os.pathsep + os.environ["PATH"]
         full_env = {"PATH": path, **env}
@@ -1555,7 +1579,9 @@ class TestUpdateKeepsForeignHooks(UpdateHarness):
         (self.clone / "hooks" / "context-guard").write_text("new repo copy\n")
         legacy = self.hooks / "context-guard"
         legacy.write_text("old ours\n")
-        (self.home / "settings.json").write_text(f'{{"command": "python3 {legacy.parent.as_posix()}/context-guard"}}')
+        (self.home / "settings.json").write_text(
+            f'{{"command": "python3 {legacy.parent.as_posix()}/context-guard"}}'
+        )
         self.run_update("context-guard")
         assert legacy.read_text() == "new repo copy\n"
 
@@ -2051,7 +2077,12 @@ class TestCompiledFallback(unittest.TestCase):
             input="payload",
             capture_output=True,
             text=True,
-            env={**os.environ, "HOME": str(self.home), "USERPROFILE": str(self.home), **(env or {})},
+            env={
+                **os.environ,
+                "HOME": str(self.home),
+                "USERPROFILE": str(self.home),
+                **(env or {}),
+            },
         )
 
     def test_a_binary_that_cannot_start_falls_back_to_python_with_stdin_intact(self):

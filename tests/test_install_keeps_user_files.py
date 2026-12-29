@@ -3,8 +3,8 @@ user's own session-snapshot hook (wired as a Stop hook) and a SKILL.md from an o
 
 import json
 import os
-import shutil
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,7 +13,11 @@ from pathlib import Path
 
 from test_install_without_python import FAKE_GIT, copy_checkout, git
 
-BASH = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "bash"
+BASH = (
+    "C:/Program Files/Git/bin/bash.exe"
+    if os.name == "nt"
+    else (shutil.which("bash") or "/bin/bash")
+)
 
 OLD_SKILL = "---\nname: ctxGuard\n---\nAn older release of the skill.\n/cg was here\n"
 USERS_HOOK = "#!/bin/sh\necho my own snapshot\n"
@@ -102,9 +106,17 @@ class FullRun(unittest.TestCase):
     def run_script(cls, script, *args):
         # Git Bash always puts /mingw64/bin first, so a PATH shim loses to the real git.
         # Define git as a shell function instead, which shadows any PATH entry.
-        shim = FAKE_GIT.split("\n", 1)[1].rstrip().replace("exec ", "command ").replace("{real}", shutil.which("git"))
+        shim = (
+            FAKE_GIT.split("\n", 1)[1]
+            .rstrip()
+            .replace("exec ", "command ")
+            .replace("{real}", shutil.which("git"))
+        )
         shim = shim.replace("ls-remote) exit 0 ;;", "ls-remote) return 0 ;;")
-        shim = shim.replace('command cp -R "$FAKE_CLONE_SOURCE" "$last" ;;', 'command cp -R "$FAKE_CLONE_SOURCE" "$last"; return 0 ;;')
+        shim = shim.replace(
+            'command cp -R "$FAKE_CLONE_SOURCE" "$last" ;;',
+            'command cp -R "$FAKE_CLONE_SOURCE" "$last"; return 0 ;;',
+        )
         wrapper = (
             f"git() {{\n{shim}\n}}\nexport -f git\n"
             f"{shlex.quote(BASH)} {shlex.quote(str(cls.clone / script))} {' '.join(shlex.quote(a) for a in args)}"
