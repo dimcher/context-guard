@@ -625,21 +625,39 @@ class TestUpdateTrayPattern(RestartHome):
         )
         env = {**os.environ, "HOME": msys_tmp_path(self.home)}
         done = subprocess.run([BASH, "-c", script], capture_output=True, env=env)
+        if done.returncode != 0:
+            debug = subprocess.run(
+                [BASH, "-c", f'STATE_DIR="{self.state}"\n{functions}\ntray_running_pattern'],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.last_pattern_debug = (
+                f"pattern did not match {executable!r} (rc={done.returncode}): "
+                f"{debug.stdout.strip()!r} stderr={debug.stderr.strip()!r}"
+            )
         return done.returncode == 0
 
     def test_the_system_app_counts(self):
         self.assertTrue(
-            self.pattern_matches("/Applications/CtxGuard.app/Contents/MacOS/ctx-guard-desktop")
+            self.pattern_matches("/Applications/CtxGuard.app/Contents/MacOS/ctx-guard-desktop"),
+            getattr(self, "last_pattern_debug", ""),
         )
 
     def test_the_user_app_counts(self):
         user_app = f"{msys_tmp_path(self.home)}/Applications/CtxGuard.app"
-        self.assertTrue(self.pattern_matches(f"{user_app}/Contents/MacOS/ctx-guard-desktop"))
+        self.assertTrue(
+            self.pattern_matches(f"{user_app}/Contents/MacOS/ctx-guard-desktop"),
+            getattr(self, "last_pattern_debug", ""),
+        )
 
     def test_the_recorded_app_counts_even_with_regex_characters(self):
         app = "/opt/odd +(x) [y]/CtxGuard.app"
         (self.state / "installed-tray.sha256").write_text(f"abc  {app}\n")
-        self.assertTrue(self.pattern_matches(f"{app}/Contents/MacOS/ctx-guard-desktop"))
+        self.assertTrue(
+            self.pattern_matches(f"{app}/Contents/MacOS/ctx-guard-desktop"),
+            getattr(self, "last_pattern_debug", ""),
+        )
         self.assertFalse(
             self.pattern_matches("/opt/odd  xx y/CtxGuard.app/Contents/MacOS/ctx-guard-desktop")
         )

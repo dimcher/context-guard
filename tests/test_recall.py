@@ -116,7 +116,12 @@ class RecallCase(unittest.TestCase):
             text=True,
             capture_output=True,
             timeout=30,
-            env={"HOME": self.home, "USERPROFILE": self.home, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), **(env or {})},
+            env={
+                "HOME": self.home,
+                "USERPROFILE": self.home,
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                **(env or {}),
+            },
         )
 
     def prompt(self, text, session="s1", env=None, transcript=None):
@@ -2337,7 +2342,11 @@ class TestSearchCommand(RecallCase):
         (compiled / "context-guard-config").write_text("#!/bin/sh\nexit 7\n")
         (compiled / "context-guard-config").chmod(0o755)
         (self.state / "rust-binaries.release").write_text("v1\n")
-        env = {"HOME": self.home, "USERPROFILE": self.home, "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+        env = {
+            "HOME": self.home,
+            "USERPROFILE": self.home,
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        }
         result = subprocess.run(
             [
                 sys.executable,
@@ -2890,7 +2899,11 @@ class TestVectorSettingsAndFetch(RecallCase):
         folder = Path(self.home) / ".claude" / "scripts" / "bin"
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"recall{'.exe' if os.name == 'nt' else ''}").write_text("")
-        env = {"HOME": self.home, "USERPROFILE": self.home, "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+        env = {
+            "HOME": self.home,
+            "USERPROFILE": self.home,
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        }
         if switched_off:
             env["CTX_GUARD_COMPILED"] = "off"
         return subprocess.run(

@@ -424,6 +424,7 @@ class TestContextGuardBashWrapMode(unittest.TestCase):
 
 def same_path(a, b):
     """Compare a Git Bash /c/... or /tmp/... path with a Windows C:\\... path, case-insensitively."""
+
     def norm(p):
         p = p.replace("\\", "/")
         if p.startswith("/tmp/"):
@@ -431,6 +432,7 @@ def same_path(a, b):
         if len(p) > 2 and p[0] == "/" and p[2] == "/" and p[1].isalpha():
             p = p[1].upper() + ":" + p[2:]
         return p.lower()
+
     return norm(a) == norm(b)
 
 
@@ -541,7 +543,9 @@ class TestTrimSelfCheck(unittest.TestCase):
 
 
 def compiled_prefix(name, home=None):
-    binary = shlex.quote((home or os.path.expanduser("~")).replace("\\", "/") + f"/.claude/scripts/bin/{name}")
+    binary = shlex.quote(
+        (home or os.path.expanduser("~")).replace("\\", "/") + f"/.claude/scripts/bin/{name}"
+    )
     return (
         f'[ "${{CTX_GUARD_COMPILED:-}}" != off ] && [ -x {binary} ] && '
         f"{{ {binary}; s=$?; [ $s -eq 126 ] || [ $s -eq 127 ] || exit $s; }}; "
