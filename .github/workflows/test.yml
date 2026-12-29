@@ -470,6 +470,8 @@ jobs:
       - name: The one-line command works from CMD
         shell: cmd
         run: |
+          set "CARGO_HOME=%USERPROFILE%\.cargo"
+          set "RUSTUP_HOME=%USERPROFILE%\.rustup"
           set "USERPROFILE=%SMOKE_HOME%"
           set "CTX_GUARD_INSTALL_URL=file:///%GITHUB_WORKSPACE:\=/%/install.sh"
           set "CTX_GUARD_INSTALL_ARGS=--non-interactive"
