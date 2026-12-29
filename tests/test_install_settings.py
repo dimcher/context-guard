@@ -672,7 +672,17 @@ class TestUpdatePythonChoice(unittest.TestCase):
         self.addCleanup(lambda: subprocess.run(["rm", "-r", str(home)]))
         (home / ".claude/context-guard").mkdir(parents=True)
         (home / ".claude/context-guard/python").write_text(sys.executable + "\n")
-        assert self.choose(home, CTX_GUARD_PYTHON=sys.executable).stdout.strip() == sys.executable
+        resolved = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; print(getattr(sys, '_base_executable', '') or sys.executable)",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        assert self.choose(home, CTX_GUARD_PYTHON=sys.executable).stdout.strip() == resolved
 
     def test_no_named_python_means_no_python(self):
         home = Path(tempfile.mkdtemp())
