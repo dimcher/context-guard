@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
+BASH = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "bash"
 HELPERS = ROOT / "scripts/rust-binaries.sh"
 LOGGERS = 'info() { echo "INFO $*"; }\nok() { echo "OK $*"; }\nwarn() { echo "WARN $*"; }\n'
 
@@ -120,7 +122,7 @@ class BinaryInstallHarness(unittest.TestCase):
     def run_helpers(self, calls, cargo=True):
         prelude = (
             f'HOME="{self.home}"\nBIN_DIR="$HOME/.claude/scripts/bin"\nCLONE_DIR="{self.clone}"\n'
-            f'export PATH="{self.fakes}:$PATH" FAKE_SERVER="{self.server}"\n'
+            f'export PATH="{self.fakes}:$PATH" FAKE_SERVER="{self.server}" RUST_PYTHON="{sys.executable}"\n'
         )
         script = (
             "set -euo pipefail\n"
@@ -132,7 +134,7 @@ class BinaryInstallHarness(unittest.TestCase):
             + calls
         )
         env = {**os.environ, **self.base_env(), **self.env}
-        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
+        result = subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=env)
         assert result.returncode == 0, result.stderr + result.stdout
         return result.stdout + result.stderr
 
@@ -272,7 +274,9 @@ class BinaryInstallCase(BinaryInstallHarness):
         outside = self.home / "keep.txt"
         outside.write_text("x\n")
         sha = subprocess.run(
-            ["shasum", "-a", "256", str(outside)], capture_output=True, text=True
+            [BASH, "-c", f"shasum -a 256 {shlex.quote(str(outside))}"],
+            capture_output=True,
+            text=True,
         ).stdout.split()[0]
         with (self.state_dir / "rust-binaries.sha256").open("a") as manifest:
             manifest.write(f"{sha}  ../../../keep.txt\n")
@@ -312,7 +316,7 @@ class TestIdleCompactSmoke(unittest.TestCase):
         script = f'source "{HELPERS}"\nrust_smoke_test idle-compact "{candidate}"\n'
         return (
             subprocess.run(
-                ["bash", "-c", script], capture_output=True, env={**os.environ, **(env or {})}
+                [BASH, "-c", script], capture_output=True, env={**os.environ, **(env or {})}
             ).returncode
             == 0
         )
@@ -613,7 +617,7 @@ class TestPlatformBinaries(unittest.TestCase):
         )
         (fakes / "uname").chmod(0o755)
         script = f'export PATH="{fakes}:$PATH"\nsource "{HELPERS}"\nrust_runs_here {binary}\n'
-        return subprocess.run(["bash", "-c", script], capture_output=True).returncode == 0
+        return subprocess.run([BASH, "-c", script], capture_output=True).returncode == 0
 
     def test_idle_compact_is_left_out_on_windows_only(self):
         assert self.runs_here("Darwin", "idle-compact")
@@ -638,7 +642,7 @@ class TestCargoVersion(unittest.TestCase):
         (root / "cargo").write_text(f'#!/bin/sh\necho "cargo {cargo_version} (abc 2024-01-01)"\n')
         (root / "cargo").chmod(0o755)
         script = f'export PATH="{root}:$PATH"\nCLONE_DIR="{root}"\nsource "{HELPERS}"\n{call}\n'
-        return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        return subprocess.run([BASH, "-c", script], capture_output=True, text=True)
 
     def test_an_older_cargo_is_not_used(self):
         for version in ("1.60.0", "1.88.9", "0.99.0"):
@@ -672,7 +676,7 @@ class TestContentKey(unittest.TestCase):
 
         def key():
             return subprocess.run(
-                [str(ROOT / "scripts/rust-key.sh"), str(repo)],
+                [BASH, str(ROOT / "scripts/rust-key.sh"), str(repo)],
                 capture_output=True,
                 text=True,
                 check=True,
@@ -711,7 +715,7 @@ class TestContentKey(unittest.TestCase):
 
     def key_of(self, repo):
         return subprocess.run(
-            [str(ROOT / "scripts/rust-key.sh"), str(repo)],
+            [BASH, str(ROOT / "scripts/rust-key.sh"), str(repo)],
             capture_output=True,
             text=True,
             check=True,
@@ -731,13 +735,13 @@ class TestUpdateNoticesCompiledHooks(unittest.TestCase):
         function = re.search(r"^rust_sources_changed\(\) \{.*?^\}", text, re.M | re.S).group(0)
         script = f'RUST_KEY_FILE="$HOME/.claude/context-guard/rust-binaries.key"\nCLONE_DIR="{ROOT}"\n{function}\nrust_sources_changed'
         return (
-            subprocess.run(["bash", "-c", script], env={**os.environ, "HOME": str(home)}).returncode
+            subprocess.run([BASH, "-c", script], env={**os.environ, "HOME": str(home)}).returncode
             == 0
         )
 
     def current_key(self):
         return subprocess.run(
-            [str(ROOT / "scripts/rust-key.sh"), str(ROOT)],
+            [BASH, str(ROOT / "scripts/rust-key.sh"), str(ROOT)],
             capture_output=True,
             text=True,
             check=True,
@@ -763,6 +767,7 @@ def link_tools(directory, names):
         (directory / name).symlink_to(shutil.which(name))
 
 
+@unittest.skipIf(os.name == "nt", "symlinks need Developer Mode on Windows")
 class TestSmokeTimeLimiter(unittest.TestCase):
     """The smoke test finds perl or timeout on the caller's PATH, not on the clean one."""
 
@@ -811,6 +816,7 @@ class TestSmokeTimeLimiter(unittest.TestCase):
         assert not self.smoke_passes()
 
 
+@unittest.skipIf(os.name == "nt", "symlinks need Developer Mode on Windows")
 class TestShaFallback(unittest.TestCase):
     """With shasum missing, sha256sum gives the same digests."""
 
@@ -937,7 +943,7 @@ class TestShellPrebuiltMatchesPython(unittest.TestCase):
 
     def run_shell(self, call):
         script = f'set -euo pipefail\nsource "{ROOT / "scripts/prebuilt.sh"}"\n{call}\n'
-        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        result = subprocess.run([BASH, "-c", script], capture_output=True, text=True)
         return result.returncode, result.stdout
 
     def run_python(self, *args):

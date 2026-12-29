@@ -812,7 +812,7 @@ class TestSessionSnapshot(unittest.TestCase):
             text=True,
             capture_output=True,
             timeout=20,
-            env={"HOME": self.home, "PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+            env={"HOME": self.home, "USERPROFILE": self.home, "PATH": os.environ.get("PATH", "/usr/bin:/bin")},
         )
 
     def records(self):
@@ -909,7 +909,7 @@ class TestSessionSnapshot(unittest.TestCase):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             text=True,
-            env={"HOME": self.home, "PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+            env={"HOME": self.home, "USERPROFILE": self.home, "PATH": os.environ.get("PATH", "/usr/bin:/bin")},
         )
         proc.stdin.write(json.dumps(payload))
         proc.stdin.close()
@@ -948,7 +948,7 @@ class TestSessionSnapshot(unittest.TestCase):
             text=True,
             capture_output=True,
             timeout=20,
-            env={"HOME": self.home, "PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+            env={"HOME": self.home, "USERPROFILE": self.home, "PATH": os.environ.get("PATH", "/usr/bin:/bin")},
         )
         assert (result.returncode, result.stdout) == (0, "")
         assert not self.outcomes.exists()

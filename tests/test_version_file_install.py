@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+BASH = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "bash"
+
 ROOT = Path(__file__).parent.parent
 HELPERS = ROOT / "scripts/version-file.sh"
 LOGGERS = 'info() { echo "INFO $*"; }\nok() { echo "OK $*"; }\nwarn() { echo "WARN $*"; }\n'
@@ -31,7 +33,7 @@ class TestVersionFile(unittest.TestCase):
         env = {"HOME": str(self.home), "PATH": os.environ["PATH"]}
         script = f'{LOGGERS}source "{HELPERS}"\n{call}\n'
         return subprocess.run(
-            ["bash", "-c", script], env=env, capture_output=True, text=True, check=True
+            [BASH, "-c", script], env=env, capture_output=True, text=True, check=True
         ).stdout
 
     def tag_clone(self, tag):
@@ -91,6 +93,7 @@ class TestVersionFile(unittest.TestCase):
         self.assertIn("WARN", out)
         self.assertEqual(self.version_file.read_text(), "edited\n")
 
+    @unittest.skipIf(os.name == "nt", "symlinks need Developer Mode on Windows")
     def test_remove_keeps_a_symlink(self):
         target = self.root / "elsewhere"
         target.write_text("v1\n")

@@ -14,6 +14,24 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+BASH = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "bash"
+
+
+def symlinks_work():
+    """Windows needs Developer Mode (or admin) to create symlinks."""
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "target"
+            target.write_text("x")
+            link = Path(folder) / "link"
+            link.symlink_to(target)
+            return link.is_symlink()
+    except OSError:
+        return False
+
+
+SYMLINKS = symlinks_work()
+
 ROOT = Path(__file__).parent.parent
 HOOKS_DIR = ROOT / "hooks"
 INSTALL_SH = ROOT / "install.sh"
@@ -59,11 +77,11 @@ def run_install_merge(home):
         ]
     )
     subprocess.run(
-        ["bash", "-c", script],
+        [BASH, "-c", script],
         check=True,
         capture_output=True,
         text=True,
-        env={**os.environ, "HOME": str(home)},
+        env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)},
     )
     return json.loads((Path(home) / ".claude" / "settings.json").read_text())
 
@@ -89,7 +107,7 @@ class TestInstallMergeSettings(unittest.TestCase):
         settings = run_install_merge(self.home)
         entry = our_entries(settings, "SessionStart")[0]
         assert entry["matcher"] == "compact"
-        assert entry["hooks"][0]["command"].endswith("/context-guard")
+        assert entry["hooks"][0]["command"].rstrip("'").endswith("/context-guard")
 
     def test_sets_timeouts_on_every_event(self):
         settings = run_install_merge(self.home)
@@ -142,7 +160,7 @@ class TestInstallMergeSettings(unittest.TestCase):
             h
             for e in settings["hooks"]["Stop"]
             for h in e["hooks"]
-            if h["command"].endswith("/session-snapshot")
+            if h["command"].rstrip("'").endswith("/session-snapshot")
         ]
         assert [h["timeout"] for h in snapshot] == [10]
 
@@ -151,12 +169,12 @@ class TestInstallMergeSettings(unittest.TestCase):
         subprocess.run(
             [sys.executable, str(SETTINGS_SCRIPT), str(settings_path), "/h", "/opt/py"],
             check=True,
-            env={**os.environ, "HOME": self.home},
+            env={**os.environ, "HOME": self.home, "USERPROFILE": self.home},
         )
         settings = json.loads(settings_path.read_text())
         assert (
             settings["hooks"]["Notification"][0]["hooks"][0]["command"]
-            == f"[ -f /h/idle-compact ] || exit 0; {compiled_prefix('idle-compact', self.home)}exec /opt/py /h/idle-compact"
+            == f"[ -f /h/idle-compact ] || exit 0; {compiled_prefix('idle-compact', self.home)}exec /opt/py{' -X utf8' if os.name == 'nt' else ''} /h/idle-compact"
         )
 
 
@@ -165,7 +183,7 @@ if __name__ == "__main__":
 
 
 def compiled_prefix(name, home=None):
-    binary = shlex.quote(os.path.join(home or os.path.expanduser("~"), ".claude/scripts/bin", name))
+    binary = shlex.quote(os.path.join(home or os.path.expanduser("~"), ".claude/scripts/bin", name).replace(os.sep, "/"))
     return (
         f'[ "${{CTX_GUARD_COMPILED:-}}" != off ] && [ -x {binary} ] && '
         f"{{ {binary}; s=$?; [ $s -eq 126 ] || [ $s -eq 127 ] || exit $s; }}; "
@@ -173,8 +191,16 @@ def compiled_prefix(name, home=None):
 
 
 def old_compiled_prefix(name, home=None):
-    binary = shlex.quote(os.path.join(home or os.path.expanduser("~"), ".claude/scripts/bin", name))
+    binary = shlex.quote(os.path.join(home or os.path.expanduser("~"), ".claude/scripts/bin", name).replace(os.sep, "/"))
     return f'[ "${{CTX_GUARD_COMPILED:-}}" != off ] && [ -x {binary} ] && exec {binary}; '
+
+
+def python_flags_for(script):
+    """The flags ctx_guard_settings.python_flags() puts in front of a hook script."""
+    sys.path.insert(0, str(HOOKS_DIR))
+    import ctx_guard_settings
+
+    return ctx_guard_settings.python_flags(script)
 
 
 def merged(settings):
@@ -215,16 +241,16 @@ class TestMergeShapes(unittest.TestCase):
         settings = merged({"hooks": {"UserPromptSubmit": [{"hooks": [old]}]}})
         commands = [h["command"] for e in settings["hooks"]["UserPromptSubmit"] for h in e["hooks"]]
         assert commands == [
-            f"[ -f /h/ctxwarn ] || exit 0; {compiled_prefix('ctxwarn')}exec /usr/bin/python3 -S /h/ctxwarn",
-            f"[ -f /h/ctx-status ] || exit 0; {compiled_prefix('ctx-status')}exec /usr/bin/python3 -S /h/ctx-status",
-            f"[ -f /h/recall ] || exit 0; {compiled_prefix('recall')}exec /usr/bin/python3 -S /h/recall",
+            f"[ -f /h/ctxwarn ] || exit 0; {compiled_prefix('ctxwarn')}exec /usr/bin/python3{python_flags_for('ctxwarn')} /h/ctxwarn",
+            f"[ -f /h/ctx-status ] || exit 0; {compiled_prefix('ctx-status')}exec /usr/bin/python3{python_flags_for('ctx-status')} /h/ctx-status",
+            f"[ -f /h/recall ] || exit 0; {compiled_prefix('recall')}exec /usr/bin/python3{python_flags_for('recall')} /h/recall",
         ]
 
     def test_idle_compact_starts_without_s(self):
         settings = merged({})
         commands = [h["command"] for e in settings["hooks"]["Notification"] for h in e["hooks"]]
         assert commands == [
-            f"[ -f /h/idle-compact ] || exit 0; {compiled_prefix('idle-compact')}exec /usr/bin/python3 /h/idle-compact"
+            f"[ -f /h/idle-compact ] || exit 0; {compiled_prefix('idle-compact')}exec /usr/bin/python3{python_flags_for('idle-compact')} /h/idle-compact"
         ]
 
     def test_context_guard_covers_bash_and_read_by_default(self):
@@ -256,11 +282,37 @@ def run_settings_removal(settings_path, hooks_dir, home):
             "warn() { echo WARN; }",
             f'HOOKS_DIR="{hooks_dir}"',
             f'SETTINGS_FILE="{settings_path}"',
+            f'STATE_DIR="{home}/.claude/context-guard"',
+            f'CLONE_DIR="{home}/clone"',
+            f'HOOK_MANIFEST="{home}/.claude/context-guard/installed-hooks.sha256"',
+            f'CTX_GUARD_PYTHON="{sys.executable}"',
             re.search(r"^MACOS_PYTHON_STUB=.*$", INSTALL_SH.read_text(), re.M).group(0),
+            re.search(r"^PYTHON_CANDIDATES=.*$", INSTALL_SH.read_text(), re.M).group(0),
+            shell_function("is_windows"),
+            shell_function("mixed_path"),
             shell_function("resolve_link"),
             shell_function("developer_tools_missing"),
             shell_function("is_macos_python_stub"),
+            shell_function("real_interpreter"),
+            shell_function("python_new_enough"),
+            shell_function("windows_py_launcher"),
+            shell_function("newest_python"),
+            shell_function("recorded_python"),
             shell_function("real_python3"),
+            shell_function("uninstall_python"),
+            shell_function("kept_hook_names"),
+            shell_function("owned_scripts"),
+            shell_function("owned_names"),
+            shell_function("listed_names"),
+            shell_function("manifest_names"),
+            shell_function("hook_left_alone"),
+            shell_function("hook_is_replaceable"),
+            shell_function("hook_is_ours"),
+            shell_function("matches_manifest"),
+            shell_function("matches_clone"),
+            shell_function("links_into_brew_hooks"),
+            shell_function("legacy_install_wired"),
+            shell_function("manifest_present"),
             shell_function("settings_tool"),
             shell_function("settings_module"),
             shell_function("report_settings_removal"),
@@ -269,7 +321,7 @@ def run_settings_removal(settings_path, hooks_dir, home):
         ]
     )
     return subprocess.run(
-        ["bash", "-c", script],
+        [BASH, "-c", script],
         check=True,
         capture_output=True,
         text=True,
@@ -287,7 +339,7 @@ def python_search_functions():
 
 def fake_python(folder, name):
     path = Path(folder) / name
-    path.write_text(f"#!/bin/sh\necho {path}\n")
+    path.write_text(f"#!/bin/sh\necho {shlex.quote(str(path))}\n")
     path.chmod(0o755)
     return path
 
@@ -295,7 +347,7 @@ def fake_python(folder, name):
 def newest_python_on(path_dir):
     script = python_search_functions() + "\nnewest_python\n"
     result = subprocess.run(
-        ["/bin/bash", "-c", script], capture_output=True, text=True, env={"PATH": str(path_dir)}
+        [BASH, "-c", script], capture_output=True, text=True, env={"PATH": str(path_dir)}
     )
     return result.stdout.strip()
 
@@ -319,21 +371,30 @@ def run_hook_command(hooks_dir):
     with tempfile.TemporaryDirectory() as home:
         command = command_built_under(home, hooks_dir)
         return subprocess.run(
-            ["/bin/sh", "-c", command],
+            [BASH, "-c", command],
             input="{}",
             capture_output=True,
             text=True,
-            env={**os.environ, "HOME": home},
+            env={**os.environ, "HOME": home, "USERPROFILE": home},
         )
 
 
 def command_built_under(home, hooks_dir):
-    old_home = os.environ["HOME"]
+    old_home = os.environ.get("HOME")
+    old_profile = os.environ.get("USERPROFILE")
     os.environ["HOME"] = home
+    os.environ["USERPROFILE"] = home
     try:
         settings = merged_with(hooks_dir)
     finally:
-        os.environ["HOME"] = old_home
+        if old_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = old_home
+        if old_profile is None:
+            os.environ.pop("USERPROFILE", None)
+        else:
+            os.environ["USERPROFILE"] = old_profile
     return settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
 
 
@@ -433,17 +494,26 @@ class TestCompiledSwitch(unittest.TestCase):
         sys.path.insert(0, str(Path(__file__).parent.parent / "hooks"))
         import ctx_guard_settings
 
-        full_env = {"PATH": os.environ["PATH"], "HOME": str(self.home), **env}
-        old_home = os.environ["HOME"]
+        full_env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "USERPROFILE": str(self.home), **env}
+        old_home = os.environ.get("HOME")
+        old_profile = os.environ.get("USERPROFILE")
         os.environ["HOME"] = str(self.home)
+        os.environ["USERPROFILE"] = str(self.home)
         try:
             command = ctx_guard_settings.hook_command(
                 sys.executable, str(self.hooks), "bash-budget"
             )
         finally:
-            os.environ["HOME"] = old_home
+            if old_home is None:
+                os.environ.pop("HOME", None)
+            else:
+                os.environ["HOME"] = old_home
+            if old_profile is None:
+                os.environ.pop("USERPROFILE", None)
+            else:
+                os.environ["USERPROFILE"] = old_profile
         return subprocess.run(
-            ["sh", "-c", command], capture_output=True, text=True, env=full_env
+            [BASH, "-c", command], capture_output=True, text=True, env=full_env
         ).stdout.strip()
 
     def test_binary_runs_by_default(self):
@@ -484,7 +554,7 @@ class TestSettingsTool(unittest.TestCase):
         call = f'settings_tool "{python}" module.py --remove "a b"'
         shell = f"set -e\n{self.function_text(script)}\n{call}\n"
         full_env = {"PATH": os.environ["PATH"], "HOME": str(self.home), **env}
-        result = subprocess.run(["bash", "-c", shell], capture_output=True, text=True, env=full_env)
+        result = subprocess.run([BASH, "-c", shell], capture_output=True, text=True, env=full_env)
         return result.returncode, result.stdout.splitlines()
 
     def check_all(self, expected, python=None, **env):
@@ -513,6 +583,7 @@ class TestSettingsTool(unittest.TestCase):
         self.add_binary(0)
         self.check_all((0, ["python module.py --remove a b"]), CTX_GUARD_COMPILED="off")
 
+    @unittest.skipIf(os.name == "nt", "exec bit is always set on Windows")
     def test_binary_without_exec_bit_is_skipped(self):
         self.add_binary(0, mode=0o644)
         self.check_all((0, ["python module.py --remove a b"]))
@@ -543,22 +614,31 @@ class TestCompiledOnlyCommand(unittest.TestCase):
         binary.chmod(0o755)
 
     def command(self):
-        old_home = os.environ["HOME"]
+        old_home = os.environ.get("HOME")
+        old_profile = os.environ.get("USERPROFILE")
         os.environ["HOME"] = str(self.home)
+        os.environ["USERPROFILE"] = str(self.home)
         try:
             return self.settings.hook_command("", "/no/hooks", "bash-budget")
         finally:
-            os.environ["HOME"] = old_home
+            if old_home is None:
+                os.environ.pop("HOME", None)
+            else:
+                os.environ["HOME"] = old_home
+            if old_profile is None:
+                os.environ.pop("USERPROFILE", None)
+            else:
+                os.environ["USERPROFILE"] = old_profile
 
     def run_hook(self, **env):
-        full_env = {"PATH": os.environ["PATH"], "HOME": str(self.home), **env}
+        full_env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "USERPROFILE": str(self.home), **env}
         result = subprocess.run(
-            ["sh", "-c", self.command()], capture_output=True, text=True, env=full_env
+            [BASH, "-c", self.command()], capture_output=True, text=True, env=full_env
         )
         return result.returncode, result.stdout.strip()
 
     def test_the_command_has_the_expected_text(self):
-        binary = self.home / ".claude/scripts/bin/bash-budget"
+        binary = str(self.home / ".claude/scripts/bin/bash-budget").replace(os.sep, "/")
         expected = (
             f'[ "${{CTX_GUARD_COMPILED:-}}" != off ] && [ -x {binary} ] && exec {binary}; exit 0'
         )
@@ -638,7 +718,7 @@ class TestConfigJson(unittest.TestCase):
     def shell_output(self, preset):
         args = " ".join(f"{key} {value}" for key, value in preset.items())
         shell = f"{shell_function('config_json')}\nconfig_json {args}\n"
-        return subprocess.run(["bash", "-c", shell], capture_output=True, text=True).stdout
+        return subprocess.run([BASH, "-c", shell], capture_output=True, text=True).stdout
 
     def test_both_presets_match_json_dump(self):
         for preset in self.PRESETS:
@@ -660,12 +740,26 @@ class TestUpdatePythonChoice(unittest.TestCase):
 
     def update_block(self):
         text = (self.ROOT / "update.sh").read_text()
-        return text[text.index("PYTHON_CANDIDATES=(") : text.index("rewire_settings() {")]
+        helpers = "\n".join(
+            re.search(rf"^{name}\(\) \{{.*?^\}}", text, re.S | re.M).group(0)
+            for name in ("is_windows", "mixed_path")
+        )
+        return helpers + "\n" + text[
+            text.index("PYTHON_CANDIDATES=(") : text.index("rewire_settings() {")
+        ]
 
     def choose(self, home, **env):
         script = f'set -euo pipefail\nHOME="{home}"\n' + self.update_block() + "choose_python\n"
-        full_env = {"PATH": os.environ["PATH"], **env}
-        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=full_env)
+        # A python3.13 shim delegating to this interpreter, so newest_python
+        # finds a usable candidate even where PATH only has a stub python3.
+        shim_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, shim_dir, ignore_errors=True)
+        shim = shim_dir / "python3.13"
+        shim.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} \"$@\"\n")
+        shim.chmod(0o755)
+        path = str(shim_dir) + os.pathsep + os.environ["PATH"]
+        full_env = {"PATH": path, **env}
+        return subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=full_env)
 
     def test_named_python_wins(self):
         home = Path(tempfile.mkdtemp())
@@ -746,7 +840,7 @@ esac
         )
         env = {**os.environ, "PATH": str(path), "FAKE_REAL": self.FAKE_REAL}
         # The child PATH holds only the shims, so resolve bash before the override.
-        bash = shutil.which("bash")
+        bash = BASH if os.name == "nt" else shutil.which("bash")
         return subprocess.run([bash, "-c", run], capture_output=True, text=True, env=env)
 
     def test_an_old_python_is_skipped(self):
@@ -907,8 +1001,8 @@ class UninstallSandbox(unittest.TestCase):
                 'ok() { echo "OK $*"; }',
                 'warn() { echo "WARN $*"; }',
                 'info() { echo "INFO $*"; }',
-                f'HOME="{self.home}"',
-                f'HOOKS_DIR="{self.hooks}"',
+                f'HOME="{self.home.as_posix()}"',
+                f'HOOKS_DIR="{self.hooks.as_posix()}"',
                 f'STATE_DIR="{self.state}"',
                 f'HOOK_MANIFEST="{self.state}/installed-hooks.sha256"',
                 f'CLONE_DIR="{self.clone}"',
@@ -924,7 +1018,7 @@ class UninstallSandbox(unittest.TestCase):
             ]
         )
         return subprocess.run(
-            ["bash", "-c", script],
+            [BASH, "-c", script],
             check=True,
             capture_output=True,
             text=True,
@@ -1031,6 +1125,7 @@ SKILL_FUNCTIONS = (
 )
 
 
+@unittest.skipIf(not SYMLINKS, "symlinks need Developer Mode on Windows")
 class TestSkillOwnership(UninstallSandbox):
     def setUp(self):
         super().setUp()
@@ -1167,8 +1262,9 @@ class TestCreatedDirs(UninstallSandbox):
             CREATED_DIR_FUNCTIONS,
             "\n".join(
                 [
-                    f'BIN_DIR="{self.hooks.parent}/bin"',
-                    f'SKILL_DIR="{self.home}/.claude/skills/ctxGuard"',
+                    f'HOOKS_DIR="{self.hooks.as_posix()}"',
+                    f'BIN_DIR="{self.hooks.parent.as_posix()}/bin"',
+                    f'SKILL_DIR="{self.home.as_posix()}/.claude/skills/ctxGuard"',
                     f'CREATED_DIRS_FILE="{self.state}/created-dirs"',
                     calls,
                 ]
@@ -1243,7 +1339,7 @@ class TestVerifyCounting(UninstallSandbox):
                 script_calls,
             ]
         )
-        return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        return subprocess.run([BASH, "-c", script], capture_output=True, text=True)
 
     def ship(self, *names):
         for name in names:
@@ -1252,6 +1348,7 @@ class TestVerifyCounting(UninstallSandbox):
             target.write_text("#!/bin/sh\n")
             target.chmod(0o755)
 
+    @unittest.skipIf(os.name == "nt", "exec bit is always set on Windows")
     def test_every_failed_check_is_counted_and_the_run_fails(self):
         self.ship("ctxwarn", "idle-compact")
         (self.hooks / "ctxwarn").chmod(0o644)
@@ -1415,7 +1512,7 @@ class UpdateHarness(UninstallSandbox):
                 "ok() { echo OK; }",
                 "warn() { echo WARN $*; }",
                 "info() { :; }",
-                f'HOOKS_DIR="{self.hooks}"',
+                f'HOOKS_DIR="{self.hooks.as_posix()}"',
                 f'STATE_DIR="{self.state}"',
                 f'HOOK_MANIFEST="{self.state}/installed-hooks.sha256"',
                 f'SETTINGS_FILE="{self.home}/settings.json"',
@@ -1428,7 +1525,7 @@ class UpdateHarness(UninstallSandbox):
             ]
         )
         return subprocess.run(
-            ["bash", "-c", script], check=True, capture_output=True, text=True
+            [BASH, "-c", script], check=True, capture_output=True, text=True
         ).stdout
 
     def record_matches(self, name):
@@ -1458,7 +1555,7 @@ class TestUpdateKeepsForeignHooks(UpdateHarness):
         (self.clone / "hooks" / "context-guard").write_text("new repo copy\n")
         legacy = self.hooks / "context-guard"
         legacy.write_text("old ours\n")
-        (self.home / "settings.json").write_text(f'{{"command": "python3 {legacy}"}}')
+        (self.home / "settings.json").write_text(f'{{"command": "python3 {legacy.parent.as_posix()}/context-guard"}}')
         self.run_update("context-guard")
         assert legacy.read_text() == "new repo copy\n"
 
@@ -1483,7 +1580,7 @@ class TestUpdateSkillRefresh(UpdateHarness):
         self.skill.parent.mkdir(parents=True)
         shipped = self.clone / "skills" / "ctxGuard"
         shipped.mkdir(parents=True)
-        (shipped / "SKILL.md").write_text("new skill\n")
+        (shipped / "SKILL.md").write_bytes(b"new skill\n")
 
     def sync(self):
         script = "\n".join(
@@ -1500,11 +1597,11 @@ class TestUpdateSkillRefresh(UpdateHarness):
             ]
         )
         return subprocess.run(
-            ["bash", "-c", script], check=True, capture_output=True, text=True
+            [BASH, "-c", script], check=True, capture_output=True, text=True
         ).stdout
 
     def install_old_skill(self):
-        self.skill.write_text("old skill\n")
+        self.skill.write_bytes(b"old skill\n")
         digest = hashlib.sha256(b"old skill\n").hexdigest()
         (self.state / "installed-skill.sha256").write_text(f"{digest}  SKILL.md\n")
 
@@ -1516,7 +1613,7 @@ class TestUpdateSkillRefresh(UpdateHarness):
         assert (self.state / "installed-skill.sha256").read_text().split()[0] == digest
 
     def test_a_skill_with_no_install_record_is_left_alone(self):
-        self.skill.write_text("my own skill\n")
+        self.skill.write_bytes(b"my own skill\n")
         out = self.sync()
         assert self.skill.read_text() == "my own skill\n"
         assert "not ours" in out
@@ -1525,24 +1622,24 @@ class TestUpdateSkillRefresh(UpdateHarness):
         listed = self.clone / "scripts" / "shipped-skills.sha256"
         listed.parent.mkdir(exist_ok=True)
         listed.write_text(hashlib.sha256(b"old skill\n").hexdigest() + "  v0.1.0\n")
-        self.skill.write_text("old skill\n")
+        self.skill.write_bytes(b"old skill\n")
         self.sync()
         assert self.skill.read_text() == "new skill\n"
 
     def test_an_unrecorded_copy_found_in_the_clone_history_is_refreshed(self):
         shipped = self.clone / "skills" / "ctxGuard" / "SKILL.md"
         clone_git(self.clone, "init", "-q")
-        for content in ("old skill\n", "new skill\n"):
-            shipped.write_text(content)
+        for content in (b"old skill\n", b"new skill\n"):
+            shipped.write_bytes(content)
             clone_git(self.clone, "add", "-A")
             clone_git(self.clone, "commit", "-q", "-m", "skill")
-        self.skill.write_text("old skill\n")
+        self.skill.write_bytes(b"old skill\n")
         self.sync()
         assert self.skill.read_text() == "new skill\n"
 
     def test_a_skill_the_user_edited_is_left_alone_with_a_warning(self):
         self.install_old_skill()
-        self.skill.write_text("old skill, edited\n")
+        self.skill.write_bytes(b"old skill, edited\n")
         out = self.sync()
         assert self.skill.read_text() == "old skill, edited\n"
         assert "WARN" in out
@@ -1563,7 +1660,7 @@ class TestUpdateArguments(unittest.TestCase):
         (tools / "git").write_text("#!/bin/sh\nexit 1\n")
         (tools / "git").chmod(0o755)
         result = subprocess.run(
-            ["bash", str(UPDATE_SH), "--chek"],
+            [BASH, str(UPDATE_SH), "--chek"],
             capture_output=True,
             text=True,
             env={**os.environ, "HOME": str(home), "PATH": f"{tools}:{os.environ['PATH']}"},
@@ -1587,7 +1684,7 @@ class LegacyHarness(UpdateHarness):
             (self.clone / "hooks" / name).write_text(f"new {name}\n")
             (self.hooks / name).write_text(f"old {name}\n")
         (self.home / "settings.json").write_text(
-            f'{{"command": "python3 {self.hooks}/context-guard"}}'
+            f'{{"command": "python3 {self.hooks.as_posix()}/context-guard"}}'
         )
 
     def manifest_names(self):
@@ -1607,7 +1704,7 @@ class LegacyHarness(UpdateHarness):
                 "ok() { :; }; info() { :; }; warn() { echo WARN $*; }",
                 'fail() { echo "FAIL $*"; exit 1; }',
                 "install_bin_scripts() { :; }",
-                f'HOOKS_DIR="{self.hooks}"',
+                f'HOOKS_DIR="{self.hooks.as_posix()}"',
                 f'STATE_DIR="{self.state}"',
                 f'HOOK_MANIFEST="{self.state}/installed-hooks.sha256"',
                 f'SETTINGS_FILE="{self.home}/settings.json"',
@@ -1622,7 +1719,7 @@ class LegacyHarness(UpdateHarness):
             ]
         )
         return subprocess.run(
-            ["bash", "-c", script], check=True, capture_output=True, text=True
+            [BASH, "-c", script], check=True, capture_output=True, text=True
         ).stdout
 
     def backups_of(self, name):
@@ -1665,6 +1762,7 @@ class TestLegacyUpgradeAndUninstall(LegacyHarness):
         assert "context-guard-config" in self.manifest_names()
 
 
+@unittest.skipIf(not SYMLINKS, "symlinks need Developer Mode on Windows")
 class TestBrewLinksAndPartialManifest(LegacyHarness):
     def make_brew_link(self, name, text="brew copy\n"):
         cellar = self.home / "Cellar" / "context-guard" / "1.0" / "libexec" / "hooks"
@@ -1766,6 +1864,7 @@ def user_entry(command):
     return {"hooks": [{"type": "command", "command": command}]}
 
 
+@unittest.skipIf(not SYMLINKS, "symlinks need Developer Mode on Windows")
 class TestWriteThroughSymlink(unittest.TestCase):
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
@@ -1948,11 +2047,11 @@ class TestCompiledFallback(unittest.TestCase):
     def run_command(self, env=None):
         command = command_built_under(str(self.home), str(self.hooks))
         return subprocess.run(
-            ["/bin/sh", "-c", command],
+            [BASH, "-c", command],
             input="payload",
             capture_output=True,
             text=True,
-            env={**os.environ, "HOME": str(self.home), **(env or {})},
+            env={**os.environ, "HOME": str(self.home), "USERPROFILE": str(self.home), **(env or {})},
         )
 
     def test_a_binary_that_cannot_start_falls_back_to_python_with_stdin_intact(self):
@@ -2086,6 +2185,7 @@ class TestFormulaSkillLink(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("ruby"), "ruby is not installed")
+@unittest.skipIf(not SYMLINKS, "symlinks need Developer Mode on Windows")
 class TestFormulaOwnership(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())

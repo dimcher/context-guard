@@ -85,6 +85,7 @@ class HookProcessCase(unittest.TestCase):
         stdin = json.dumps(payload) if payload is not None else ""
         clean_env = {
             "HOME": str(self.home),
+            "USERPROFILE": str(self.home),
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             **(env or {}),
         }
@@ -220,6 +221,7 @@ class TestPromptAndIdleProcesses(HookProcessCase):
         )
         assert result.stdout.strip() == ""
 
+    @unittest.skipIf(os.name == "nt", "idle-compact is macOS-only")
     def test_idle_compact_skip_records_an_outcome(self):
         self.run_hook(
             "idle-compact",

@@ -128,6 +128,7 @@ class TestBashBudget(unittest.TestCase):
         text = numbered_lines(1000) + "Error: boom\n" + numbered_lines(1000)
         assert "- Error: boom" in bash_stdout(run_hook("bash-budget", bash_payload(text)))
 
+    @unittest.skipIf(os.name == "nt", "file modes are POSIX-only")
     def test_full_output_is_spilled_inside_home(self):
         text = numbered_lines(2500)
         stdout = bash_stdout(run_hook("bash-budget", bash_payload(text)))
@@ -421,6 +422,18 @@ class TestContextGuardBashWrapMode(unittest.TestCase):
         assert not self.wrapped(self.payload(), {"CONTEXT_GUARD_BASH_WRAP": "off"})
 
 
+def same_path(a, b):
+    """Compare a Git Bash /c/... or /tmp/... path with a Windows C:\\... path, case-insensitively."""
+    def norm(p):
+        p = p.replace("\\", "/")
+        if p.startswith("/tmp/"):
+            p = tempfile.gettempdir().replace("\\", "/") + p[4:]
+        if len(p) > 2 and p[0] == "/" and p[2] == "/" and p[1].isalpha():
+            p = p[1].upper() + ":" + p[2:]
+        return p.lower()
+    return norm(a) == norm(b)
+
+
 class TestContextGuardBashWrapKeepsShellState(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -442,8 +455,9 @@ class TestContextGuardBashWrapKeepsShellState(unittest.TestCase):
         cwd_file = Path(self.tmpdir) / "cwd"
         script = f'eval "$CMD" < /dev/null && pwd -P >| {shlex.quote(str(cwd_file))}'
         env = {**os.environ, "CMD": self.wrapped_command(command)}
+        bash = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "bash"
         result = subprocess.run(
-            ["bash", "-c", script],
+            [bash, "-c", script],
             cwd=self.tmpdir,
             env=env,
             capture_output=True,
@@ -456,7 +470,7 @@ class TestContextGuardBashWrapKeepsShellState(unittest.TestCase):
     def test_cd_carries_over_to_the_shell_after_the_command(self):
         result, cwd = self.run_like_the_harness(f"cd {shlex.quote(self.target)} && echo moved")
         assert result.stdout == "moved\n"
-        assert cwd == self.target
+        assert same_path(cwd, self.target)
 
     def test_exit_status_survives(self):
         result, cwd = self.run_like_the_harness("echo before; exit 7")
@@ -527,11 +541,15 @@ class TestTrimSelfCheck(unittest.TestCase):
 
 
 def compiled_prefix(name, home=None):
-    binary = shlex.quote(os.path.join(home or os.path.expanduser("~"), ".claude/scripts/bin", name))
+    binary = shlex.quote((home or os.path.expanduser("~")).replace("\\", "/") + f"/.claude/scripts/bin/{name}")
     return (
         f'[ "${{CTX_GUARD_COMPILED:-}}" != off ] && [ -x {binary} ] && '
         f"{{ {binary}; s=$?; [ $s -eq 126 ] || [ $s -eq 127 ] || exit $s; }}; "
     )
+
+
+PY_FLAGS = "-S -X utf8" if os.name == "nt" else "-S"
+IDLE_FLAGS = " -X utf8" if os.name == "nt" else ""
 
 
 class TestSettingsMerge(unittest.TestCase):
@@ -555,11 +573,11 @@ class TestSettingsMerge(unittest.TestCase):
         assert self.post_tool_scripts() == [
             (
                 "Bash",
-                f"[ -f /h/bash-budget ] || exit 0; {compiled_prefix('bash-budget')}exec /opt/py -S /h/bash-budget",
+                f"[ -f /h/bash-budget ] || exit 0; {compiled_prefix('bash-budget')}exec /opt/py {PY_FLAGS} /h/bash-budget",
             ),
             (
                 "mcp__.*",
-                f"[ -f /h/output-budget ] || exit 0; {compiled_prefix('output-budget')}exec /opt/py -S /h/output-budget",
+                f"[ -f /h/output-budget ] || exit 0; {compiled_prefix('output-budget')}exec /opt/py {PY_FLAGS} /h/output-budget",
             ),
         ]
 
@@ -619,13 +637,14 @@ class TestSettingsMerge(unittest.TestCase):
         compiled = compiled_prefix("idle-compact")
         assert (
             entry["hooks"][0]["command"]
-            == f"[ -f '/My Home/hooks/idle-compact' ] || exit 0; {compiled}exec '/opt/my py/python3' '/My Home/hooks/idle-compact'"
+            == f"[ -f '/My Home/hooks/idle-compact' ] || exit 0; {compiled}exec '/opt/my py/python3'{IDLE_FLAGS} '/My Home/hooks/idle-compact'"
         )
         subprocess.run(
             [sys.executable, str(SETTINGS_SCRIPT), "--remove", str(self.path)], check=True
         )
         assert "hooks" not in json.loads(self.path.read_text())
 
+    @unittest.skipIf(os.name == "nt", "file modes are POSIX-only")
     def test_file_mode_is_kept(self):
         self.path.write_text("{}")
         os.chmod(self.path, 0o600)

@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CRASH_BIN_DIR = Path(os.environ.get("CTX_GUARD_CRASH_BIN_DIR", "/nonexistent"))
+CRASH_BIN_DIR = Path(os.environ.get("CTX_GUARD_CRASH_BIN_DIR") or ROOT / "target" / "crash-test")
 RELEASE_BIN_DIR = ROOT / "target" / "release"
 HOOKS = ("context-guard", "bash-budget", "output-budget", "ctxwarn", "idle-compact")
 FILTER = "context-guard-filter"

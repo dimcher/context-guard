@@ -827,6 +827,7 @@ class TestRegretPoolExclusion(unittest.TestCase):
         assert with_regret["/d"]["median_regret"] is None
 
 
+@unittest.skipIf(os.name == "nt", "idle-compact main() returns early on Windows")
 class TestIdleCompactWorkerArgs(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1168,6 +1169,7 @@ class TestIdleCompactShadow(IdleCompactWorkerCase):
         assert self.results() == ["screen-not-safe"]
 
 
+@unittest.skipIf(os.name == "nt", "idle-compact main() returns early on Windows")
 class TestIdleCompactWorkerError(IdleCompactWorkerCase):
     def worker_args(self, extra=()):
         return ["s1", self.path, "1.0", "/dev/ttys9", json.dumps(self.kwargs), "0", *extra]
@@ -1909,6 +1911,18 @@ class TestContextGuardFilterSelection(unittest.TestCase):
         self.filter_bin = Path(self.tmpdir) / "context-guard-filter-bin"
         self.filter_bin.write_text("#!/bin/sh\ncat\n")
 
+    def make_executable(self):
+        """POSIX: set the exec bit. Windows: rename to .exe, since there is no exec bit."""
+        if os.name == "nt":
+            self.filter_bin.rename(self.filter_bin.with_suffix(".exe"))
+            self.filter_bin = self.filter_bin.with_suffix(".exe")
+        else:
+            self.filter_bin.chmod(0o755)
+
+    def make_not_executable(self):
+        if os.name != "nt":
+            self.filter_bin.chmod(0o644)
+
     def run_wrapped(self, command, python=None):
         spill = Path(self.tmpdir) / "spill.txt"
         with (
@@ -1918,13 +1932,14 @@ class TestContextGuardFilterSelection(unittest.TestCase):
         ):
             wrapped = self.mod.bash_wrapper(command, str(spill))
         started = time.time()
+        bash = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "bash"
         result = subprocess.run(
-            ["bash", "-c", wrapped], capture_output=True, text=True, timeout=30, cwd=self.tmpdir
+            [bash, "-c", wrapped], capture_output=True, text=True, timeout=30, cwd=self.tmpdir
         )
         return result, time.time() - started
 
     def test_a_file_without_the_exec_bit_is_not_used_as_the_filter(self):
-        self.filter_bin.chmod(0o644)
+        self.make_not_executable()
         result, _ = self.run_wrapped("echo hello")
         assert result.stdout == "hello\n"
 
@@ -1933,21 +1948,21 @@ class TestContextGuardFilterSelection(unittest.TestCase):
             return self.mod.filter_launch("S", "M")
 
     def test_the_python_filter_runs_when_the_binary_is_not_executable(self):
-        self.filter_bin.chmod(0o644)
-        assert f"{sys.executable} -I" in self.launch()
+        self.make_not_executable()
+        assert f"{self.mod.shell_path(sys.executable)} -I" in self.launch()
 
     def test_an_executable_binary_is_used_as_the_filter(self):
-        self.filter_bin.chmod(0o755)
-        assert self.launch().startswith(str(self.filter_bin))
+        self.make_executable()
+        assert self.launch().startswith(self.mod.shell_path(str(self.filter_bin)))
 
     def test_a_working_filter_does_not_wait_for_the_marker_timeout(self):
-        self.filter_bin.chmod(0o644)
+        self.make_not_executable()
         result, seconds = self.run_wrapped("echo hello")
         assert result.stdout == "hello\n"
         assert seconds < 3
 
     def test_output_and_timing_survive_a_filter_that_cannot_start(self):
-        self.filter_bin.chmod(0o644)
+        self.make_not_executable()
         result, seconds = self.run_wrapped("echo hello", python="/nonexistent/python")
         assert result.stdout == "hello\n"
         assert seconds < 3
@@ -2185,7 +2200,7 @@ class TestSharedStateIsLockedAcrossSessions(unittest.TestCase):
         workers = [
             subprocess.Popen(
                 [sys.executable, "-c", script, str(HOOKS_DIR), self.home, name],
-                env={**os.environ, "HOME": self.home},
+                env={**os.environ, "HOME": self.home, "USERPROFILE": self.home},
             )
             for name in ("a", "b")
         ]

@@ -291,7 +291,7 @@ class TestDashboardCompiledHooks(unittest.TestCase):
         os.makedirs(self.mod.BIN_DIR)
 
     def place_binary(self, name):
-        path = Path(self.mod.BIN_DIR) / name
+        path = Path(self.mod.BIN_DIR) / (name + (".exe" if os.name == "nt" else ""))
         path.write_text("#!/bin/sh\n")
         path.chmod(0o755)
 

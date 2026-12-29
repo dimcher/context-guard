@@ -116,7 +116,7 @@ class RecallCase(unittest.TestCase):
             text=True,
             capture_output=True,
             timeout=30,
-            env={"HOME": self.home, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), **(env or {})},
+            env={"HOME": self.home, "USERPROFILE": self.home, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), **(env or {})},
         )
 
     def prompt(self, text, session="s1", env=None, transcript=None):
@@ -149,6 +149,7 @@ class RecallCase(unittest.TestCase):
     def run_config_tool(self, *args):
         env = {
             "HOME": self.home,
+            "USERPROFILE": self.home,
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "CTX_GUARD_COMPILED": "off",
         }
@@ -832,6 +833,7 @@ class TestIdempotentIndexing(RecallCase):
         )
 
 
+@unittest.skipIf(os.name == "nt", "file modes are POSIX-only")
 class TestPrivateFiles(RecallCase):
     def test_database_and_state_are_owner_only(self):
         self.compact_with(NEEDLE)
@@ -1365,7 +1367,9 @@ class HookCase(RecallCase):
         patcher = patch.object(
             scan,
             "SPILL_PATH",
-            __import__("re").compile(__import__("re").escape(str(self.spill_dir)) + r"/[\w.\-]*\w"),
+            __import__("re").compile(
+                __import__("re").escape(str(self.spill_dir)) + r"[\\/][\w.\-]*\w"
+            ),
         )
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -1509,6 +1513,7 @@ class TestAttempts(HookCase):
         assert self.hook.count_prompt({"pending": [], "since_compact": 0})["since_compact"] == 1
 
 
+@unittest.skipIf(os.name == "nt", "file modes are POSIX-only")
 class TestStateFolders(RecallCase):
     def test_every_folder_made_for_the_state_is_owner_only(self):
         self.start_session()
@@ -2332,7 +2337,7 @@ class TestSearchCommand(RecallCase):
         (compiled / "context-guard-config").write_text("#!/bin/sh\nexit 7\n")
         (compiled / "context-guard-config").chmod(0o755)
         (self.state / "rust-binaries.release").write_text("v1\n")
-        env = {"HOME": self.home, "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+        env = {"HOME": self.home, "USERPROFILE": self.home, "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
         result = subprocess.run(
             [
                 sys.executable,
@@ -2885,7 +2890,7 @@ class TestVectorSettingsAndFetch(RecallCase):
         folder = Path(self.home) / ".claude" / "scripts" / "bin"
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"recall{'.exe' if os.name == 'nt' else ''}").write_text("")
-        env = {"HOME": self.home, "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+        env = {"HOME": self.home, "USERPROFILE": self.home, "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
         if switched_off:
             env["CTX_GUARD_COMPILED"] = "off"
         return subprocess.run(

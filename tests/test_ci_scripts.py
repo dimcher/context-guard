@@ -13,6 +13,8 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
+BASH = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "bash"
+
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
 
@@ -45,7 +47,7 @@ def load_run_tests():
 
 def touches(repo, base, head="HEAD", script="touches-compiled.sh"):
     result = subprocess.run(
-        [str(SCRIPTS / script), base, head],
+        [BASH, str(SCRIPTS / script), base, head],
         cwd=repo.path,
         capture_output=True,
         text=True,
@@ -138,7 +140,7 @@ class TestReportFuzzFailure(unittest.TestCase):
     def report(self, open_issue=""):
         env = {
             **os.environ,
-            "PATH": f"{self.work}:{os.environ['PATH']}",
+            "PATH": f"{self.work}:{os.environ['PATH'].replace(chr(59), chr(58))}",
             "GH_LOG": str(self.log),
             "GH_OPEN_ISSUE": open_issue,
             "SEED": "123",
@@ -146,7 +148,7 @@ class TestReportFuzzFailure(unittest.TestCase):
             "RUN_URL": "https://example/run",
         }
         subprocess.run(
-            [str(SCRIPTS / "report-fuzz-failure.sh"), str(self.fuzz_log)],
+            [BASH, str(SCRIPTS / "report-fuzz-failure.sh"), str(self.fuzz_log)],
             env=env,
             check=True,
             stdin=subprocess.DEVNULL,
@@ -305,7 +307,7 @@ class TestCloneLatestRelease(unittest.TestCase):
         source = shell_functions(script, *CLONE_FUNCTIONS)
         url = url or f"file://{self.upstream.path}"
         result = subprocess.run(
-            ["bash", "-c", f'REPO_URL="{url}"\n{source}\nclone_release "{self.work}/out"'],
+            [BASH, "-c", f'REPO_URL="{url}"\n{source}\nclone_release "{self.work}/out"'],
             capture_output=True,
             text=True,
             env={**environment_without_ref_override(), **(env or {})},
@@ -393,7 +395,7 @@ def run_found_archives(archives):
             (dist / name).write_text("x")
         output = Path(temp) / "output"
         env = {**os.environ, "KEY": "abc", "GITHUB_OUTPUT": str(output)}
-        subprocess.run(["bash", "-e", "-c", found_archives_script()], cwd=temp, env=env, check=True)
+        subprocess.run([BASH, "-e", "-c", found_archives_script()], cwd=temp, env=env, check=True)
         return output.read_text()
 
 
@@ -441,7 +443,7 @@ class TestInstallerScripts(unittest.TestCase):
         )
         subprocess.run(
             [
-                "bash",
+                BASH,
                 "-c",
                 f'{functions}\nSETTINGS_FILE="$1"; HOOKS_DIR="$2"; backup_settings_for_old_helper',
                 "_",

@@ -34,7 +34,7 @@ dashboard_listener_pid() {
 dashboard_process_command() {
     if dashboard_on_windows; then
         powershell -NoProfile -NonInteractive -Command \
-            "(Get-CimInstance Win32_Process -Filter 'ProcessId=$1').CommandLine" 2>/dev/null
+            "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; (Get-CimInstance Win32_Process -Filter 'ProcessId=$1').CommandLine" 2>/dev/null
         return 0
     fi
     ps -p "$1" -o command= 2>/dev/null
@@ -51,7 +51,8 @@ dashboard_process_cwd() {
 # Windows backslash paths read like the POSIX ones.
 dashboard_path_word() {
     local w=${1//\\//}
-    w=$(printf '%s' "$w" | tr '[:upper:]' '[:lower:]')
+    w=${w#\"}; w=${w%\"}
+    w=${w,,}
     printf '%s' "${w%.exe}"
 }
 
@@ -163,7 +164,7 @@ dashboard_cwd_is_install_dashboard() {
 }
 
 dashboard_word_starts_a_path() {
-    case "$1" in
+    case "${1#\"}" in
         /* | [A-Za-z]:*) return 0 ;;
     esac
     return 1
@@ -182,6 +183,7 @@ dashboard_path_candidates() {
         [ "$last" -le "${#words[@]}" ] || last=${#words[@]}
         for ((end = start + 1; end < last; end++)); do
             candidate="${words[*]:start:end-start+1}"
+            candidate=${candidate#\"}; candidate=${candidate%\"}
             [ -f "$candidate" ] && printf '%s\n' "$candidate"
         done
     done
@@ -259,9 +261,21 @@ dashboard_stop_for_upgrade() {
 }
 
 idle_compact_command_is_worker() {
+    # Windows command lines use backslashes, and Git Bash rewrites HOME to its
+    # /tmp form, so normalize both sides and try both HOME spellings.
     case "$1" in
-        "$HOME/.claude/scripts/"*/idle-compact" --worker "* | *" $HOME/.claude/scripts/"*/idle-compact" --worker "*) return 0 ;;
-        "$HOME/.claude/scripts/"*/idle-compact.exe" --worker "* | *" $HOME/.claude/scripts/"*/idle-compact.exe" --worker "*) return 0 ;;
+        *idle-compact*--worker*) ;;
+        *) return 1 ;;
+    esac
+    local cmd=${1//\\/\/} home=${HOME//\\/\/}
+    local win_home
+    win_home=$(cygpath -m "$HOME" 2>/dev/null || printf '%s' "$HOME")
+    win_home=${win_home//\\/\/}
+    case "$cmd" in
+        "$home/.claude/scripts/"*/idle-compact" --worker "* | *" $home/.claude/scripts/"*/idle-compact" --worker "* | \
+        "$win_home/.claude/scripts/"*/idle-compact" --worker "* | *" $win_home/.claude/scripts/"*/idle-compact" --worker "* | \
+        "$home/.claude/scripts/"*/idle-compact.exe" --worker "* | *" $home/.claude/scripts/"*/idle-compact.exe" --worker "* | \
+        "$win_home/.claude/scripts/"*/idle-compact.exe" --worker "* | *" $win_home/.claude/scripts/"*/idle-compact.exe" --worker "*) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -282,6 +296,16 @@ dashboard_stop_for_uninstall() {
 }
 
 idle_compact_worker_pids() {
+    if dashboard_on_windows; then
+        powershell -NoProfile -NonInteractive -Command \
+            '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }' 2>/dev/null |
+        while read -r pid command; do
+            if idle_compact_command_is_worker "$command"; then
+                echo "$pid"
+            fi
+        done
+        return 0
+    fi
     ps -axo pid=,command= 2>/dev/null | while read -r pid command; do
         if idle_compact_command_is_worker "$command"; then
             echo "$pid"
@@ -291,7 +315,6 @@ idle_compact_worker_pids() {
 
 idle_compact_stop_workers() {
     local pid
-    dashboard_on_windows && return 0
     for pid in $(idle_compact_worker_pids); do
         dashboard_stop_pid "$pid" || warn "idle-compact worker (pid $pid) did not stop"
     done
@@ -327,12 +350,25 @@ dashboard_developer_tools_missing() {
 }
 
 dashboard_real_python() {
-    local py
-    py=$(command -v "${PYTHON:-python3}") || return 1
-    if [ "$py" = "${CTX_GUARD_MACOS_PYTHON_STUB:-/usr/bin/python3}" ] && dashboard_developer_tools_missing; then
-        return 1
+    local py candidate
+    if [ -n "${PYTHON:-}" ]; then
+        set -- "$PYTHON"
+    else
+        set -- python3 python py
     fi
-    echo "$py"
+    for candidate in "$@"; do
+        py=$(command -v "$candidate") || continue
+        [ -n "$py" ] || continue
+        if [ "$py" = "${CTX_GUARD_MACOS_PYTHON_STUB:-/usr/bin/python3}" ]; then
+            dashboard_developer_tools_missing && continue
+            echo "$py"
+            return 0
+        fi
+        "$py" -c 'import sys' >/dev/null 2>&1 || continue
+        echo "$py"
+        return 0
+    done
+    return 1
 }
 
 dashboard_try_start() {

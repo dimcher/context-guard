@@ -227,7 +227,13 @@ def ends_with_interpreter_exec(tokens):
     call = tokens[last_exec + 1 :]
     if len(call) < 2 or call[0] == call[-1]:
         return False
-    return all(flag.startswith("-") for flag in call[1:-1])
+    flags = call[1:-1]
+    while flags:
+        if not flags[0].startswith("-"):
+            return False
+        # -X takes a value (e.g. -X utf8), so skip the flag and its argument.
+        flags = flags[2:] if flags[0] == "-X" else flags[1:]
+    return True
 
 
 def has_guarded_shape(hook):

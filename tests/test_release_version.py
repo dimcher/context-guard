@@ -14,6 +14,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+BASH = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "bash"
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(REPO, "scripts", "next-version.sh")
 
@@ -26,7 +28,7 @@ class NextVersionTests(unittest.TestCase):
 
     def run_script(self, last_tag):
         proc = subprocess.run(
-            ["bash", SCRIPT, last_tag, self.subjects, self.footers],
+            [BASH, SCRIPT, last_tag, self.subjects, self.footers],
             capture_output=True,
             text=True,
         )
@@ -210,7 +212,7 @@ class NextVersionTests(unittest.TestCase):
     # --- script hygiene ---
 
     def test_script_passes_bash_n(self):
-        proc = subprocess.run(["bash", "-n", SCRIPT], capture_output=True, text=True)
+        proc = subprocess.run([BASH, "-n", SCRIPT], capture_output=True, text=True)
         assert proc.returncode == 0, proc.stderr
 
 
@@ -290,9 +292,11 @@ class ReleaseScriptTests(unittest.TestCase):
             (self.fakes / name).chmod(0o755)
 
     def release(self, mode="ok", version="1.2.3", manual=True, **fake):
+        # Git Bash puts its own /mingw64/bin first, so drop Git's dirs or the real git wins.
+        inherited = [d for d in os.environ["PATH"].split(os.pathsep) if "Git" not in d]
         env = {
             **os.environ,
-            "PATH": f"{self.fakes}:{os.environ['PATH']}",
+            "PATH": f"{str(self.fakes).replace(chr(92), '/')}:{':'.join(inherited)}",
             "TMPDIR": str(self.tmp),
             "MAIN_REPO": str(self.root / "main"),
             "FAKE_OUT": str(self.out),
@@ -301,9 +305,19 @@ class ReleaseScriptTests(unittest.TestCase):
             "FETCH_PAUSE": "0",
             **fake,
         }
+        # Git Bash always puts /mingw64/bin first, so a PATH shim loses to the real git.
+        # Define git as a shell function instead, which shadows any PATH entry.
         flags = ["--manual"] if manual else []
+        shim = FAKE_RELEASE_GIT.split("\n", 1)[1].rstrip().replace("exit ", "return ")
+        curl_shim = FAKE_RELEASE_CURL.split("\n", 1)[1].rstrip().replace("exit ", "return ")
+        wrapper = (
+            f"git() {{\n{shim}\n}}\n"
+            f"curl() {{\n{curl_shim}\n}}\n"
+            "shasum() { shift 2; sha256sum \"$@\"; }\n"
+            f". {RELEASE_SH.replace(chr(92), '/')} {' '.join(flags)} {version} msg"
+        )
         return subprocess.run(
-            ["bash", RELEASE_SH, *flags, version, "msg"], capture_output=True, text=True, env=env
+            [BASH, "-c", wrapper], capture_output=True, text=True, env=env
         )
 
     def tag_was_pushed(self):
@@ -362,7 +376,7 @@ class ReleaseScriptTests(unittest.TestCase):
         assert not (self.out / "git.log").exists()
 
     def test_script_passes_bash_n(self):
-        assert subprocess.run(["bash", "-n", RELEASE_SH]).returncode == 0
+        assert subprocess.run([BASH, "-n", RELEASE_SH]).returncode == 0
 
     def test_without_manual_it_points_to_the_workflow_and_touches_nothing(self):
         result = self.release(manual=False)
