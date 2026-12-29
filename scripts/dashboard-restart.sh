@@ -52,7 +52,7 @@ dashboard_process_cwd() {
 dashboard_path_word() {
     local w=${1//\\//}
     w=${w#\"}; w=${w%\"}
-    w=${w,,}
+    w=$(printf '%s' "$w" | tr '[:upper:]' '[:lower:]')
     printf '%s' "${w%.exe}"
 }
 

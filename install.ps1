@@ -202,6 +202,13 @@ function Invoke-CtxGuardInstall($given) {
     foreach ($candidate in @((Join-Path $env:USERPROFILE '.cargo\bin'), (Join-Path $env:LOCALAPPDATA '..\.cargo\bin'))) {
         if (Test-Path $candidate) { Add-ToProcessPath (Join-Path $candidate 'cargo.exe') }
     }
+    # The login shell rebuilds PATH from the registry, so name the real
+    # rustup folders for install.sh instead of relying on PATH.
+    $realHome = Split-Path -Parent (Split-Path -Parent $env:LOCALAPPDATA)
+    if ($realHome -and (Test-Path (Join-Path $realHome '.cargo\bin\cargo.exe'))) {
+        $env:CARGO_HOME = Join-Path $realHome '.cargo'
+        $env:RUSTUP_HOME = Join-Path $realHome '.rustup'
+    }
     Initialize-GitHubForPrebuilt $installArgs
     Write-Host "[INFO] Running install.sh in Git Bash: $bash" -ForegroundColor Cyan
     if (-not $env:CTX_GUARD_INSTALL_URL) { $env:CTX_GUARD_INSTALL_URL = $CtxGuardInstallUrl }
