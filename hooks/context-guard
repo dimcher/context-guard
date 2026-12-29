@@ -27,7 +27,7 @@ import ctx_guard_log
 BASH_BUDGET = 8000
 READ_BUDGET = 60000
 READ_LINES = 500
-IMAGE_BUDGET = 250000
+IMAGE_BUDGET = 100000
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 STATE_DIR = os.path.expanduser("~/.claude/context-guard")
 SPILL_DIR = os.path.join(STATE_DIR, "spill")
@@ -285,6 +285,9 @@ IMAGE_BLOCK_BYTES = 6000
 
 def block_size(block):
     if isinstance(block, dict) and block.get("type") == "image":
+        source = block.get("source")
+        if isinstance(source, dict) and isinstance(source.get("data"), str):
+            return len(source["data"])
         return IMAGE_BLOCK_BYTES
     return len(json.dumps(block, ensure_ascii=False))
 

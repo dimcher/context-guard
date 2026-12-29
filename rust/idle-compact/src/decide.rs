@@ -10,7 +10,8 @@ use crate::state::{
     active_pause, claim_idle, fresh_entries, idle_entry, load_state, locked, save_state,
 };
 use crate::transcript::{
-    context_tokens, count_post_boundary_turns, latest_cache_ratio, session_base_tokens,
+    context_tokens, count_post_boundary_turns, image_bytes_since_compact, latest_cache_ratio,
+    session_base_tokens,
 };
 use crate::tty::find_terminal;
 use crate::worker::{record_worker_outcome, spawn_worker};
@@ -66,6 +67,14 @@ fn needs_compact(path: Option<&str>, tokens: i64) -> R<bool> {
     };
     let (threshold, _) = settings::threshold_with_source();
     let ceiling = effective_ceiling(threshold, settings::ceiling());
+    let image_limit: i64 = std::env::var("IDLE_COMPACT_IMAGE_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(16_000_000);
+    if image_bytes_since_compact(path)? >= image_limit {
+        log(json!({"result": "needs-compact-bytes", "tokens": tokens}));
+        return Ok(true);
+    }
     // Fix #1 parity: Ceiling bypass runs FIRST as an absolute safety bound,
     // then threshold, then gain check, then cache ratio. This matches the
     // Python ordering so that gain_is_too_small cannot veto compaction when

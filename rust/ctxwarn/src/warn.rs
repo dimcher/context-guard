@@ -13,6 +13,7 @@ pub struct Context<'a> {
     pub state_path: &'a Path,
     pub size: i64,
     pub compactions: i64,
+    pub image_bytes: i64,
 }
 
 fn size_message(size: i64, unit: char) -> String {
@@ -112,12 +113,26 @@ fn compaction_warning(
     Ok(Some(compaction_message(ctx.compactions)))
 }
 
+fn bytes_warning(ctx: &Context, cooldowns: &mut Map<String, Value>) -> Option<String> {
+    if ctx.image_bytes < 20_000_000 || is_cooled_down(cooldowns, "bytes", ctx.settings.cooldown_seconds) {
+        return None;
+    }
+    start_cooldown(cooldowns, "bytes");
+    let strong = ctx.image_bytes >= 24_000_000;
+    Some(format!(
+        "Image/attachment bytes since last compact: {}MB of the 32MB per-request cap. {}",
+        ctx.image_bytes / 1_000_000,
+        if strong { "Run /compact now, or esc twice to drop attachments." } else { "Consider /compact soon." }
+    ))
+}
+
 pub fn adaptive_warnings(ctx: &Context, growth_state: &State) -> Result<Vec<String>, ()> {
     let mut full_state = load_state(ctx.state_path);
     let mut cooldowns = cooldowns_of(&full_state);
     let mut found = Vec::new();
     found.extend(growth_warning(ctx, growth_state, &mut cooldowns));
     found.extend(size_warning(ctx, &mut cooldowns));
+    found.extend(bytes_warning(ctx, &mut cooldowns));
     found.extend(compaction_warning(ctx, &mut full_state, &mut cooldowns)?);
     full_state.insert("warning_cooldowns".into(), Value::Object(cooldowns));
     save_state(ctx.state_path, &full_state).map_err(|_| ())?;
@@ -126,6 +141,12 @@ pub fn adaptive_warnings(ctx: &Context, growth_state: &State) -> Result<Vec<Stri
 
 pub fn legacy_warnings(ctx: &Context) -> Result<Vec<String>, ()> {
     let mut found = Vec::new();
+    if ctx.image_bytes >= 24_000_000 {
+        found.push(format!(
+            "Image/attachment bytes since last compact: {}MB of the 32MB per-request cap. Run /compact now, or esc twice to drop attachments.",
+            ctx.image_bytes / 1_000_000
+        ));
+    }
     if ctx.size as f64 > ctx.settings.threshold {
         found.push(size_message(ctx.size, 'k'));
     }

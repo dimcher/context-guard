@@ -28,7 +28,7 @@ const HOOK: &str = "context-guard";
 const BASH_BUDGET: usize = 8000;
 const READ_BUDGET: u64 = 60000;
 const READ_LINES: usize = 500;
-const IMAGE_BUDGET: u64 = 250000;
+const IMAGE_BUDGET: u64 = 100000;
 const IMAGE_EXTS: [&str; 5] = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
 const TRANSCRIPT_TAIL: usize = 400;
 const TOP_RESULTS: usize = 5;
@@ -522,6 +522,12 @@ fn tail_lines(path: &Path, count: usize) -> Vec<String> {
 
 fn block_size(block: &Value) -> usize {
     if block.get("type") == Some(&json!("image")) {
+        if let Some(Value::String(data)) = block
+            .get("source")
+            .and_then(|source| source.get("data"))
+        {
+            return data.len();
+        }
         return 6000;
     }
     dumps(&from_serde(block), false).chars().count()

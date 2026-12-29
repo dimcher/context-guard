@@ -15,6 +15,7 @@ const GROWTH_HISTORY_MAX: usize = 20;
 pub struct Scan {
     pub size: i64,
     pub compactions: i64,
+    pub image_bytes: i64,
 }
 
 enum Reading {
@@ -137,19 +138,53 @@ fn record_history(state: &mut State, saw_usage: bool, size: i64) {
     }
 }
 
+fn image_bytes_in_line(line: &str) -> i64 {
+    let Some(Value::Object(entry)) = parse_lenient(line) else {
+        return 0;
+    };
+    fn walk(value: &Value, total: &mut i64) {
+        match value {
+            Value::Object(map) => {
+                if map.get("type").and_then(Value::as_str) == Some("image") {
+                    if let Some(Value::String(data)) = map
+                        .get("source")
+                        .and_then(|s| s.get("data"))
+                    {
+                        *total += data.len() as i64;
+                    }
+                }
+                for child in map.values() {
+                    walk(child, total);
+                }
+            }
+            Value::Array(items) => {
+                for child in items {
+                    walk(child, total);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut total = 0;
+    walk(&Value::Object(entry), &mut total);
+    total
+}
+
 struct Tally {
     consumed: u64,
     compactions: i64,
     size: i64,
+    image_bytes: i64,
     saw_usage: bool,
     awaiting_summary: bool,
 }
 
-fn apply_reading(tally: &mut Tally, reading: Reading) {
+fn apply_reading(tally: &mut Tally, reading: Reading, line: &str) {
     match reading {
         Reading::Boundary => {
             tally.compactions += 1;
             tally.size = 0;
+            tally.image_bytes = 0;
             tally.awaiting_summary = true;
         }
         Reading::Summary => {
@@ -157,6 +192,7 @@ fn apply_reading(tally: &mut Tally, reading: Reading) {
                 tally.compactions += 1;
             }
             tally.size = 0;
+            tally.image_bytes = 0;
             tally.awaiting_summary = false;
         }
         Reading::Usage(size) => {
@@ -166,6 +202,7 @@ fn apply_reading(tally: &mut Tally, reading: Reading) {
         }
         Reading::Nothing => {}
     }
+    tally.image_bytes += image_bytes_in_line(line);
 }
 
 fn was_awaiting_summary(state: &State) -> bool {
@@ -182,7 +219,9 @@ fn tally_lines(chunk: &[u8], start: Tally, budget: &Budget) -> Tally {
             break;
         }
         tally.consumed += raw.len() as u64 + 1;
-        apply_reading(&mut tally, read_line(&decode_ignoring_errors(raw)));
+        let text = decode_ignoring_errors(raw);
+        let reading = read_line(&text);
+        apply_reading(&mut tally, reading, &text);
     }
     tally
 }
@@ -201,6 +240,7 @@ pub fn scan_incremental(state_dir: &Path, transcript: &str, budget: &Budget) -> 
     let empty = Scan {
         size: 0,
         compactions: 0,
+        image_bytes: 0,
     };
     let Some(current_size) = file_size(transcript) else {
         return Ok(empty);
@@ -214,12 +254,14 @@ pub fn scan_incremental(state_dir: &Path, transcript: &str, budget: &Budget) -> 
         consumed: 0,
         compactions: whole(&state, "compactions"),
         size: whole(&state, "tokens"),
+        image_bytes: whole(&state, "image_bytes").max(0),
         saw_usage: false,
         awaiting_summary: was_awaiting_summary(&state),
     };
     let tally = tally_lines(&chunk, start, budget);
     let end = (offset + tally.consumed) as i64;
     state.insert("tokens".into(), json!(tally.size));
+    state.insert("image_bytes".into(), json!(tally.image_bytes));
     state.insert("offset".into(), json!(end));
     state.insert("size".into(), json!(end));
     state.insert("compactions".into(), json!(tally.compactions));
@@ -229,6 +271,7 @@ pub fn scan_incremental(state_dir: &Path, transcript: &str, budget: &Budget) -> 
     Ok(Scan {
         size: tally.size,
         compactions: tally.compactions,
+        image_bytes: tally.image_bytes,
     })
 }
 

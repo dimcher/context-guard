@@ -1640,6 +1640,34 @@ def maybe_auto_calibrate():
         pass
 
 
+def image_bytes_since_compact(path):
+    """Base64 bytes of image blocks since the last compact marker. The 32MB
+    per-request cap is bytes, so this can trigger compaction at low token counts."""
+    try:
+        offset = last_marker_end(path)
+        total = 0
+        with open(path, "rb") as handle:
+            handle.seek(offset)
+            for raw in handle:
+                entry = parse_entry(raw.decode("utf-8", "ignore"))
+                if not entry:
+                    continue
+                stack = [entry]
+                while stack:
+                    item = stack.pop()
+                    if isinstance(item, dict):
+                        if item.get("type") == "image":
+                            source = item.get("source")
+                            if isinstance(source, dict) and isinstance(source.get("data"), str):
+                                total += len(source["data"])
+                        stack.extend(item.values())
+                    elif isinstance(item, list):
+                        stack.extend(item)
+        return total
+    except Exception:
+        return 0
+
+
 def needs_compact(payload):
     path = payload.get("transcript_path")
     if not path:
@@ -1647,6 +1675,13 @@ def needs_compact(payload):
     tokens = context_tokens(path)
     threshold = get_threshold()
     ceiling = effective_ceiling(threshold, get_ceiling())
+    try:
+        image_limit = int(os.environ.get("IDLE_COMPACT_IMAGE_BYTES", "16000000"))
+    except ValueError:
+        image_limit = 16_000_000
+    if image_bytes_since_compact(path) >= image_limit:
+        log({"result": "needs-compact-bytes", "tokens": tokens, "image_bytes": image_limit})
+        return True
     cache_skip = get_cache_ratio_skip()
     # Fix #1: Ceiling bypass runs FIRST — it is an absolute safety bound that nothing
     # should override. Previously gain_is_too_small could veto compaction even when
