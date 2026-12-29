@@ -6,6 +6,7 @@ All notable changes to context-guard are documented here.
 
 ### Changed
 - Renamed from `claude-ctx-guard` to `context-guard` (GitHub repo, Rust crate, Homebrew formula and tap). Old URLs redirect; the short `ctx-guard` CLI name, `CTX_GUARD_*` env vars and `ctx_guard_*` modules are unchanged.
+- The hooks and tools now run as compiled Rust binaries by default. `install.sh` and `update.sh` no longer look for Python: without a signed-in `gh` or `cargo` they install the prebuilt hooks (unverified, unless `CTX_GUARD_ALLOW_UNVERIFIED` is set) and stop with a message naming `gh auth login` or Rust when they cannot. Python is only used when `CTX_GUARD_PYTHON` names an interpreter, and only the test suite still needs it. On Windows, `install.ps1` sets `CTX_GUARD_ALLOW_UNVERIFIED=1` when `gh` is not signed in, so the prebuilt hooks install instead of falling back to Python.
 
 ### Features
 - Homebrew: the formula no longer needs Python. It builds the compiled hooks and tools with cargo (every binary in `scripts/rust-binaries.list`), links them into `~/.claude/scripts/bin`, and writes `settings.json` with the compiled `ctx-guard-settings`, so the hooks run without Python and `ctx-guard` is the no-Python command. `brew upgrade` replaces the old Python hook entries in place, with no duplicates.

@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -84,6 +85,7 @@ class FullRun(unittest.TestCase):
             "TMPDIR": str(cls.root),
             "FAKE_CLONE_SOURCE": str(cls.clone),
             "CTX_GUARD_BUILD": "off",
+            "CTX_GUARD_PYTHON": sys.executable,
             "CTX_GUARD_NO_TRAY": "1",
             "CTX_GUARD_NO_PATH": "1",
             "CTX_GUARD_REEXEC": "1",
