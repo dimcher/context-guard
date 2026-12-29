@@ -394,7 +394,11 @@ jobs:
 
       - name: Give rustup a default toolchain
         shell: bash
-        run: rustup default stable
+        run: |
+          rustup default stable
+          # Later steps override USERPROFILE, so name the real cargo folder
+          # for every step instead of relying on the shell's PATH.
+          cygpath -w "$USERPROFILE/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: The GitHub sign-in offer stays out of uninstall, CI and opted-out runs
         run: |

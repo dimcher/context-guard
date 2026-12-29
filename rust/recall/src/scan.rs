@@ -371,10 +371,7 @@ fn spill_pattern() -> Regex {
     // The dir may mix separators on Windows (home keeps the `/` after it),
     // so match each separator as either / or \.
     let raw = spill_dir_text();
-    let parts: Vec<&str> = raw
-        .split(|c| c == '/' || c == '\\')
-        .filter(|p| !p.is_empty())
-        .collect();
+    let parts: Vec<&str> = raw.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
     let dir = parts
         .iter()
         .map(|p| regex::escape(p))
