@@ -438,6 +438,11 @@ jobs:
           $env:CTX_GUARD_REEXEC = '1'
           $env:CTX_GUARD_CLONE_DIR = $env:GITHUB_WORKSPACE -replace '\\', '/'
           $env:CTX_GUARD_NO_PATH = '1'
+          # USERPROFILE is the empty smoke home above, but rustup lives in the
+          # real profile's .cargo/.rustup — point the installer at those.
+          $real_home = [System.Environment]::GetFolderPath('UserProfile')
+          $env:CARGO_HOME = Join-Path $real_home '.cargo'
+          $env:RUSTUP_HOME = Join-Path $real_home '.rustup'
           Get-Content -Raw install.ps1 | Invoke-Expression
           if ($LASTEXITCODE -ne 0) { throw "install.ps1 exited $LASTEXITCODE" }
           if (-not (Test-Path (Join-Path $home_dir '.claude\settings.json'))) { throw 'settings.json was not written' }
