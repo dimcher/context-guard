@@ -418,7 +418,9 @@ sync_dashboard_file() {
 }
 
 escape_ere() {
-  printf '%s' "$1" | sed 's/[][\\.^$*+?(){}|]/\\\\&/g'
+  # awk, not sed: sed versions parse \\& differently (one backslash vs a
+  # literal &), so a sed replacement cannot be trusted on every runner.
+  printf '%s' "$1" | awk '{ gsub(/[][\\.^$*+?(){}|]/, "\\\\" "&") }1'
 }
 
 tray_recorded_app() {

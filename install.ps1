@@ -197,9 +197,11 @@ function Invoke-CtxGuardInstall($given) {
     }
     $installArgs = @(Get-InstallArgs $given)
     # A rustup default set in another shell is not on this window's PATH yet;
-    # install.sh falls back to cargo when no prebuilt release matches.
-    $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
-    if (Test-Path $cargoBin) { Add-ToProcessPath (Join-Path $cargoBin 'cargo.exe') }
+    # install.sh falls back to cargo when no prebuilt release matches. The
+    # caller may have pointed USERPROFILE at a smoke home, so try both homes.
+    foreach ($candidate in @((Join-Path $env:USERPROFILE '.cargo\bin'), (Join-Path $env:LOCALAPPDATA '..\.cargo\bin'))) {
+        if (Test-Path $candidate) { Add-ToProcessPath (Join-Path $candidate 'cargo.exe') }
+    }
     Initialize-GitHubForPrebuilt $installArgs
     Write-Host "[INFO] Running install.sh in Git Bash: $bash" -ForegroundColor Cyan
     if (-not $env:CTX_GUARD_INSTALL_URL) { $env:CTX_GUARD_INSTALL_URL = $CtxGuardInstallUrl }
