@@ -1363,13 +1363,8 @@ fn seed_live_sessions(o: &mut Outcomes, projects: &Path) {
         );
         o.full_ids.insert(sid.clone(), full.clone());
         if let Some(Value::Str(cwd)) = field(&value, "cwd").ok().flatten() {
-            o.cwds.insert(
-                sid,
-                (
-                    computed(Num::Float(ts)),
-                    Value::Str(cwd.clone()),
-                ),
-            );
+            o.cwds
+                .insert(sid, (computed(Num::Float(ts)), Value::Str(cwd.clone())));
         }
     }
 }
