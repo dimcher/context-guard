@@ -29,11 +29,13 @@ fn process_info(pid: i64) -> R<ProcessInfo> {
     parse_process_info(&String::from_utf8_lossy(&output.stdout))
 }
 
+#[cfg(unix)]
 fn is_real_tty(tty: &str) -> bool {
     !tty.is_empty() && tty != "??" && tty != "-"
 }
 
 /// Returns the session's tty and the pid that owns it: the nearest ancestor with a real tty, Claude Code itself.
+#[cfg(unix)]
 pub fn find_terminal() -> R<Option<(String, i64)>> {
     let mut pid = unsafe { libc::getppid() } as i64;
     while pid > 1 {
@@ -43,6 +45,12 @@ pub fn find_terminal() -> R<Option<(String, i64)>> {
         }
         pid = parent.unwrap_or(0);
     }
+    Ok(None)
+}
+
+/// Windows has no `/dev/tty` to type into, so there is no terminal to find.
+#[cfg(windows)]
+pub fn find_terminal() -> R<Option<(String, i64)>> {
     Ok(None)
 }
 
@@ -84,6 +92,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn detached_ttys_are_not_real() {
         assert!(!is_real_tty("??"));

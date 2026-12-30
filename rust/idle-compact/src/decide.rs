@@ -20,6 +20,7 @@ use ctx_guard_common::{home, now_secs, parse_lenient, state_dir};
 use serde_json::{json, Map, Value};
 use std::env;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
@@ -280,9 +281,15 @@ fn chosen_python() -> Option<std::path::PathBuf> {
         .filter(|path| path.is_file())
 }
 
+#[cfg(unix)]
 fn is_executable_file(path: &std::path::Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable_file(path: &std::path::Path) -> bool {
+    fs::metadata(path).is_ok_and(|meta| meta.is_file())
 }
 
 fn compiled_calibrate() -> Option<std::path::PathBuf> {
@@ -312,6 +319,7 @@ fn spawn_calibrate() -> std::io::Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    #[cfg(unix)]
     unsafe {
         command.pre_exec(|| {
             libc::setsid();
@@ -342,9 +350,22 @@ fn maybe_auto_calibrate() {
 }
 
 fn transcript_mtime(path: &str) -> R<f64> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = fs::metadata(path).map_err(|error| io_text(&error, path))?;
-    Ok(meta.mtime() as f64 + meta.mtime_nsec() as f64 * 1e-9)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = fs::metadata(path).map_err(|error| io_text(&error, path))?;
+        Ok(meta.mtime() as f64 + meta.mtime_nsec() as f64 * 1e-9)
+    }
+    #[cfg(not(unix))]
+    {
+        use std::time::SystemTime;
+        let meta = fs::metadata(path).map_err(|error| io_text(&error, path))?;
+        let modified = meta.modified().map_err(|error| io_text(&error, path))?;
+        let since_epoch = modified
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(|error| io_text(&std::io::Error::other(error), path))?;
+        Ok(since_epoch.as_secs_f64())
+    }
 }
 
 fn queue_compact(path: &str, session_id: &str, kwargs: &Map<String, Value>) -> R<()> {
@@ -514,6 +535,7 @@ mod tests {
         assert_eq!(pre_tokens_json(1.5), json!(1.5));
     }
 
+    #[cfg(unix)]
     #[test]
     fn only_an_executable_regular_file_counts_as_a_compiled_calibrator() {
         use std::os::unix::fs::PermissionsExt;

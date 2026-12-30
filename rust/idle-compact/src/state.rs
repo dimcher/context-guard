@@ -7,6 +7,7 @@ use ctx_guard_common::pyjson::py_dumps;
 use ctx_guard_common::{now_secs, parse_lenient, state_dir};
 use serde_json::{json, Map, Value};
 use std::fs::{self, OpenOptions};
+#[cfg(unix)]
 use std::os::unix::io::AsRawFd;
 use std::path::PathBuf;
 
@@ -43,6 +44,7 @@ pub fn locked<T>(body: impl FnOnce() -> R<T>) -> R<T> {
         .truncate(true)
         .open(&path)
         .map_err(|error| io_text(&error, &path_text(&path)))?;
+    #[cfg(unix)]
     unsafe {
         libc::flock(handle.as_raw_fd(), libc::LOCK_EX);
     }

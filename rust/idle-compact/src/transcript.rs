@@ -446,12 +446,23 @@ mod tests {
         assert_eq!(cache_creation_counts(&e), (7, 0));
     }
 
+    #[cfg(unix)]
     #[test]
     fn missing_file_reports_python_style_error() {
         let error = context_tokens("/nonexistent/idle-compact-test.jsonl").unwrap_err();
         assert_eq!(
             error,
             "[Errno 2] No such file or directory: '/nonexistent/idle-compact-test.jsonl'"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn missing_file_reports_python_style_error() {
+        let error = context_tokens("/nonexistent/idle-compact-test.jsonl").unwrap_err();
+        assert_eq!(
+            error,
+            "[Errno 2] The system cannot find the file specified. (os error 2): '/nonexistent/idle-compact-test.jsonl'"
         );
     }
 
