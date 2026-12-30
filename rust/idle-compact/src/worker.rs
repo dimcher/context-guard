@@ -14,6 +14,7 @@ use crate::tty::session_left_terminal;
 use crate::watch::{file_size, IdleWatch};
 use ctx_guard_common::now_secs;
 use serde_json::{json, Map, Value};
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -350,6 +351,7 @@ pub fn spawn_worker(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    #[cfg(unix)]
     unsafe {
         command.pre_exec(|| {
             libc::setsid();

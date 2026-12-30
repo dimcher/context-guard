@@ -67,6 +67,7 @@ fn digits(text: &str) -> Option<i64> {
     all_digits.then(|| text.parse().ok()).flatten()
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn elapsed_seconds(etime: &str) -> Option<f64> {
     let (days, clock) = match etime.rsplit_once('-') {
         Some((days, clock)) => (digits(days)?, clock),
@@ -95,6 +96,7 @@ fn pid_field(field: &str) -> Option<i64> {
     digits(field)
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn process_entry(fields: &[&str], now: f64) -> Option<ProcessFacts> {
     let [_, etime, command] = fields else {
         return None;
@@ -107,6 +109,7 @@ fn process_entry(fields: &[&str], now: f64) -> Option<ProcessFacts> {
 
 /// Facts by pid; a line that does not start with a pid (a header) is skipped, and a pid line
 /// that cannot be read spoils the whole table, so its process is never taken for gone.
+#[cfg_attr(windows, allow(dead_code))]
 fn parse_table(output: &str, now: f64) -> Option<ProcessTable> {
     let mut table = ProcessTable::new();
     for line in output.split(['\n', '\r']) {
@@ -120,6 +123,7 @@ fn parse_table(output: &str, now: f64) -> Option<ProcessTable> {
 }
 
 /// The table, unless ps failed, timed out or did not list this server's own process.
+#[cfg_attr(windows, allow(dead_code))]
 fn table_of(output: Option<(Option<i32>, String)>, own: i64, now: f64) -> Option<ProcessTable> {
     let (Some(0), text) = output? else {
         return None;
