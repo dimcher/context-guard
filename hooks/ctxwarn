@@ -163,6 +163,26 @@ def complete_lines(chunk):
     return chunk[:end].split(b"\n")[:-1] if end else []
 
 
+def image_bytes_in_line(line):
+    """Base64 bytes of every image block on a transcript line (user pastes and tool results)."""
+    entry = parse_entry(line)
+    if not entry:
+        return 0
+    total = 0
+    stack = [entry]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            if item.get("type") == "image":
+                source = item.get("source")
+                if isinstance(source, dict) and isinstance(source.get("data"), str):
+                    total += len(source["data"])
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return total
+
+
 def scan_transcript_incremental(transcript, budget_ms):
     """Scan only new bytes since last call; reset on truncation. Also tracks growth history.
 
@@ -182,6 +202,9 @@ def scan_transcript_incremental(transcript, budget_ms):
     offset = state.get("offset", 0)
     compactions = state.get("compactions", 0)
     size = state.get("tokens", 0)
+    image_bytes = state.get("image_bytes", 0)
+    if not isinstance(image_bytes, int) or image_bytes < 0:
+        image_bytes = 0
     try:
         with open(transcript, "rb") as f:
             f.seek(offset)
@@ -200,16 +223,20 @@ def scan_transcript_incremental(transcript, budget_ms):
         if kind == "boundary":
             compactions += 1
             size = 0
+            image_bytes = 0
             awaiting_summary = True
         elif kind == "summary":
             compactions += 0 if awaiting_summary else 1
             size = 0
+            image_bytes = 0
             awaiting_summary = False
         elif kind == "usage":
             size = usage_size
             saw_usage = True
             awaiting_summary = False
+        image_bytes += image_bytes_in_line(line)
     state["tokens"] = size
+    state["image_bytes"] = image_bytes
     state["offset"] = offset + consumed
     state["size"] = offset + consumed
     state["compactions"] = compactions
@@ -254,6 +281,7 @@ def signal_payload(size, compactions, state):
         "ts": time.time(),
         "tokens": size,
         "compactions": compactions,
+        "image_bytes": state.get("image_bytes", 0),
         "growth": {"rate_per_turn": growth_rate, "samples": samples},
     }
 
@@ -395,6 +423,22 @@ def build_adaptive_warnings(size, compactions, state, transcript):
             full_state["warned_at"] = compactions
             set_category_cooldown(cooldowns, "compaction")
 
+    # Image-byte warning: the 32MB per-request cap is bytes, not tokens, so a
+    # screenshot-heavy session can blow it while tokens look comfortable.
+    image_bytes = full_state.get("image_bytes", 0)
+    if isinstance(image_bytes, int) and image_bytes >= 24_000_000 and not is_category_cooled_down(cooldowns, "bytes"):
+        warnings.append(
+            f"Image/attachment bytes since last compact: {image_bytes // 1_000_000}MB of the 32MB per-request cap. "
+            "Run /compact now, or esc twice to drop attachments."
+        )
+        set_category_cooldown(cooldowns, "bytes")
+    elif isinstance(image_bytes, int) and image_bytes >= 20_000_000 and not is_category_cooled_down(cooldowns, "bytes"):
+        warnings.append(
+            f"Image/attachment bytes since last compact: {image_bytes // 1_000_000}MB of the 32MB per-request cap. "
+            "Consider /compact soon."
+        )
+        set_category_cooldown(cooldowns, "bytes")
+
     # Persist updated cooldowns
     full_state["warning_cooldowns"] = cooldowns
     save_scan_state(sf, full_state)
@@ -415,6 +459,12 @@ def compaction_message(compactions):
 def messages_for(transcript, size, compactions):
     """Legacy fallback when adaptive warnings are disabled."""
     found = []
+    image_bytes = load_scan_state(state_file(transcript)).get("image_bytes", 0)
+    if isinstance(image_bytes, int) and image_bytes >= 24_000_000:
+        found.append(
+            f"Image/attachment bytes since last compact: {image_bytes // 1_000_000}MB of the 32MB per-request cap. "
+            "Run /compact now, or esc twice to drop attachments."
+        )
     if size > THRESHOLD:
         found.append(size_message(size))
     if compactions >= COMPACTION_LIMIT and not already_warned(transcript, compactions):

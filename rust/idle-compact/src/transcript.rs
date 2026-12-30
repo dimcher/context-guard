@@ -131,6 +131,56 @@ pub fn session_base_tokens(path: &str) -> R<i64> {
     Ok(usage.unwrap_or(0))
 }
 
+/// Base64 bytes of image blocks since the last compact marker. The 32MB
+/// per-request cap is bytes, so this can trigger compaction at low token counts.
+pub fn image_bytes_since_compact(path: &str) -> R<i64> {
+    let offset = last_marker_end(path).map_err(|error| io_text(&error, path))?;
+    let file = File::open(path).map_err(|error| io_text(&error, path))?;
+    let mut reader = BufReader::new(file);
+    reader
+        .seek(SeekFrom::Start(offset))
+        .map_err(|error| io_text(&error, path))?;
+    let mut total: i64 = 0;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if reader
+            .read_line(&mut line)
+            .map_err(|error| io_text(&error, path))?
+            == 0
+        {
+            break;
+        }
+        let Some(entry) = parse_entry(&line) else {
+            continue;
+        };
+        fn walk(value: &Value, total: &mut i64) {
+            match value {
+                Value::Object(map) => {
+                    if map.get("type").and_then(Value::as_str) == Some("image") {
+                        if let Some(Value::String(data)) =
+                            map.get("source").and_then(|s| s.get("data"))
+                        {
+                            *total += data.len() as i64;
+                        }
+                    }
+                    for child in map.values() {
+                        walk(child, total);
+                    }
+                }
+                Value::Array(items) => {
+                    for child in items {
+                        walk(child, total);
+                    }
+                }
+                _ => {}
+            }
+        }
+        walk(&Value::Object(entry), &mut total);
+    }
+    Ok(total)
+}
+
 fn marker_needles() -> &'static regex::bytes::Regex {
     static NEEDLES: OnceLock<regex::bytes::Regex> = OnceLock::new();
     NEEDLES.get_or_init(|| {

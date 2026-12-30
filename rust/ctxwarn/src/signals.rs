@@ -18,6 +18,7 @@ fn signal_text(size: i64, compactions: i64, state: &State) -> String {
         "ts": now_secs(),
         "tokens": size,
         "compactions": compactions,
+        "image_bytes": state.get("image_bytes").cloned().unwrap_or(json!(0)),
         "growth": {"rate_per_turn": rate, "samples": samples},
     }))
 }

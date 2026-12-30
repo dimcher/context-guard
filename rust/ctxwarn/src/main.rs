@@ -55,6 +55,7 @@ fn collect_warnings(settings: &Settings, transcript: &str, key: &str) -> Option<
         state_path: &state_path,
         size: scan.size,
         compactions: scan.compactions,
+        image_bytes: scan.image_bytes,
     };
     let found = if settings.smart_warnings {
         warn::adaptive_warnings(&ctx, &state)

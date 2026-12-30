@@ -20,5 +20,11 @@ if [[ -n $crop ]]; then
 fi
 dims=(${(f)"$(sips -g pixelWidth -g pixelHeight "$out" | awk 'NR>1{print $2}')"})
 (( dims[1] > max || dims[2] > max )) && sips -Z $max "$out" >/dev/null
+# A 1000px PNG can still exceed the 100KB image budget, so keep halving
+# until it fits or we hit a readable floor.
+while (( $(stat -f%z "$out") > 100000 )) && (( max > 200 )); do
+  max=$(( max / 2 ))
+  sips -Z $max "$out" >/dev/null
+done
 sips -s format png "$out" >/dev/null
 print $out
