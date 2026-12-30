@@ -11,6 +11,7 @@ use crate::values::{
 };
 use crate::Crash;
 use ctx_guard_common::pyjson::Value;
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -1303,6 +1304,71 @@ fn live_tail_tokens(path: &Path) -> Option<i64> {
     None
 }
 
+/// Seed a trajectory for a session the live-session files say is open but no
+/// Stop hook has recorded yet, so the popup counts it as soon as it opens
+/// instead of waiting for its first turn to end. Tokens come from the
+/// transcript tail, the same source `append_live_tails` uses.
+fn seed_live_sessions(o: &mut Outcomes, projects: &Path) {
+    let state = session_state(now_secs());
+    let live: HashSet<&str> = state
+        .busy
+        .iter()
+        .chain(state.idle.iter())
+        .map(String::as_str)
+        .collect();
+    if live.is_empty() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(ctx_guard_common::home_path(".claude/sessions")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.extension().is_some_and(|ext| ext == "json") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(value) = ctx_guard_common::pyjson::parse(&text) else {
+            continue;
+        };
+        let Some(Value::Str(full)) = field(&value, "sessionId").ok().flatten() else {
+            continue;
+        };
+        let Ok(sid) = short_id(&Value::Str(full.clone())) else {
+            continue;
+        };
+        if !live.contains(sid.as_str()) || o.trajectories.get(&sid).is_some() {
+            continue;
+        }
+        let Some(transcript) = crate::live::find_transcript(projects, full) else {
+            continue;
+        };
+        let Some(tokens) = live_tail_tokens(&transcript) else {
+            continue;
+        };
+        let ts = std::fs::metadata(&transcript)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs_f64())
+            .unwrap_or_else(now_secs);
+        o.trajectories.insert(
+            sid.clone(),
+            vec![Point {
+                ts: computed(Num::Float(ts)),
+                tokens: computed(Num::small(tokens)),
+            }],
+        );
+        o.full_ids.insert(sid.clone(), full.clone());
+        if let Some(Value::Str(cwd)) = field(&value, "cwd").ok().flatten() {
+            o.cwds
+                .insert(sid, (computed(Num::Float(ts)), Value::Str(cwd.clone())));
+        }
+    }
+}
+
 pub fn compute(
     log_entries: &[Value],
     outcomes: &[Value],
@@ -1319,6 +1385,7 @@ pub fn compute(
     let mut logs = read_logs(log_entries)?;
     sort_timelines(&mut o, &mut logs)?;
     append_live_tails(&mut o, projects);
+    seed_live_sessions(&mut o, projects);
     let liveness = classify_sessions(&o, now_secs())?;
     let markers = compaction_markers(&o, &deduped, &liveness.live)?;
     let parts = Parts {
