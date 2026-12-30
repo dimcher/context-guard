@@ -102,10 +102,16 @@ class RestartHome(unittest.TestCase):
     def clean_up(self):
         for pid in self.pids + self.recorded_started_pid():
             if os.name == "nt":
-                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+                # /T: bin/bash.exe spawns usr/bin/bash.exe as a child, and the
+                # exec'd listener is the child, not the pid Popen returned.
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
             else:
                 with contextlib.suppress(ProcessLookupError):
                     os.kill(pid, signal.SIGKILL)
+        # Windows frees a killed process's cwd handle asynchronously; give it
+        # a moment before removing the directory it was started in.
+        if os.name == "nt":
+            time.sleep(0.3)
         for path in sorted(self.tmp.rglob("*"), reverse=True):
             path.rmdir() if path.is_dir() else path.unlink()
         self.tmp.rmdir()
@@ -359,7 +365,6 @@ class TestStopForUpgrade(RestartHome):
         )
         self.assertEqual(done.returncode, 0, done.stderr)
 
-    @unittest.skipIf(os.name == "nt", "no cheap cwd read on Windows")
     def test_a_listener_started_as_relative_server_py_in_a_dashboard_folder_is_stopped(self):
         ours = self.start_relative_listener(INSTALLED_DASHBOARD)
         self.run_shell("dashboard_stop_for_upgrade")
@@ -370,7 +375,6 @@ class TestStopForUpgrade(RestartHome):
         self.run_shell("dashboard_stop_for_upgrade")
         self.assertTrue(self.alive(other))
 
-    @unittest.skipIf(os.name == "nt", "no cheap cwd read on Windows")
     def test_a_relative_server_py_in_another_homes_dashboard_folder_is_left_alone(self):
         other = self.start_relative_listener(OTHER_HOME_DASHBOARD)
         self.run_shell("dashboard_stop_for_upgrade")
@@ -383,7 +387,6 @@ class TestStopForUpgrade(RestartHome):
         )
         self.assertEqual(done.returncode, 0, done.stderr)
 
-    @unittest.skipIf(os.name == "nt", "no cheap cwd read on Windows")
     def test_a_listener_started_as_relative_server_py_elsewhere_is_left_alone(self):
         other = self.start_relative_listener("rel/other")
         self.run_shell("dashboard_stop_for_upgrade")

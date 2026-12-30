@@ -33,6 +33,8 @@ dashboard_listener_pid() {
 
 dashboard_process_command() {
     if dashboard_on_windows; then
+        # UTF-8 output: PowerShell's default UTF-16LE would mangle non-ASCII
+        # home names (ü, ...) into bytes bash cannot match against $HOME.
         powershell -NoProfile -NonInteractive -Command \
             "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; (Get-CimInstance Win32_Process -Filter 'ProcessId=$1').CommandLine" 2>/dev/null
         return 0
@@ -41,8 +43,50 @@ dashboard_process_command() {
 }
 
 dashboard_process_cwd() {
-    # Windows has no cheap cwd read, so a bare server.py is never treated as ours.
-    dashboard_on_windows && return 0
+    if dashboard_on_windows; then
+        # No lsof on Windows: read the PEB's ProcessParameters CurrentDirectory.
+        # NtReadVirtualMemory + ReadInt64: the PEB/params pointers are 64-bit,
+        # and ReadProcessMemory on a 32-bit target returned ERROR_PARTIAL_COPY.
+        CTX_GUARD_CWD_PID="$1" powershell -NoProfile -NonInteractive -Command '
+            Add-Type -TypeDefinition @"
+            using System;
+            using System.Runtime.InteropServices;
+            public class P {
+              [DllImport("ntdll.dll")] public static extern int NtQueryInformationProcess(IntPtr h, int cls, IntPtr info, int len, out int ret);
+              [DllImport("ntdll.dll")] public static extern int NtReadVirtualMemory(IntPtr h, IntPtr addr, IntPtr buf, int size, out int read);
+              [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+            }
+"@
+            $h = [P]::OpenProcess(0x1FFFFF, $false, [int]$env:CTX_GUARD_CWD_PID)
+            if ($h -eq [IntPtr]::Zero) { exit 1 }
+            $buf = [System.Runtime.InteropServices.Marshal]::AllocHGlobal(48)
+            $ret = 0
+            [void][P]::NtQueryInformationProcess($h, 0, $buf, 48, [ref]$ret)
+            $peb = [System.IntPtr]([System.Runtime.InteropServices.Marshal]::ReadInt64([System.IntPtr]::Add($buf, 0x08)))
+            $tmp = [System.Runtime.InteropServices.Marshal]::AllocHGlobal(8)
+            $read = 0
+            [void][P]::NtReadVirtualMemory($h, [System.IntPtr]::Add($peb, 0x20), $tmp, 8, [ref]$read)
+            $pp = [System.Runtime.InteropServices.Marshal]::ReadInt64($tmp)
+            $tmp2 = [System.Runtime.InteropServices.Marshal]::AllocHGlobal(256)
+            $read2 = 0
+            [void][P]::NtReadVirtualMemory($h, [System.IntPtr]$pp, $tmp2, 256, [ref]$read2)
+            if ($read2 -ge 0x80) {
+              $len = [System.Runtime.InteropServices.Marshal]::ReadInt16([System.IntPtr]::Add($tmp2, 0x38))
+              $ptr = [System.Runtime.InteropServices.Marshal]::ReadInt64([System.IntPtr]::Add($tmp2, 0x40))
+              if ($len -gt 0 -and $ptr -ne 0) {
+                $buf2 = [System.Runtime.InteropServices.Marshal]::AllocHGlobal($len)
+                $read3 = 0
+                [void][P]::NtReadVirtualMemory($h, [System.IntPtr]$ptr, $buf2, $len, [ref]$read3)
+                [System.Runtime.InteropServices.Marshal]::PtrToStringUni($buf2, $len / 2)
+                [System.Runtime.InteropServices.Marshal]::FreeHGlobal($buf2)
+              }
+            }
+            [System.Runtime.InteropServices.Marshal]::FreeHGlobal($tmp2)
+            [System.Runtime.InteropServices.Marshal]::FreeHGlobal($tmp)
+            [System.Runtime.InteropServices.Marshal]::FreeHGlobal($buf)
+        ' 2>/dev/null
+        return 0
+    fi
     command -v lsof >/dev/null 2>&1 || return 0
     lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1
 }
@@ -50,30 +94,53 @@ dashboard_process_cwd() {
 # A command word as a lower-case path with / separators and no .exe suffix, so
 # Windows backslash paths read like the POSIX ones.
 dashboard_path_word() {
+    # Builtins only: this runs once per candidate word, so a tr subprocess
+    # per call made a long command line take minutes on Windows.
     local w=${1//\\//}
-    w=${w#\"}; w=${w%\"}
-    w=$(printf '%s' "$w" | tr '[:upper:]' '[:lower:]')
-    printf '%s' "${w%.exe}"
+    w=${w#?:}  # drop a Windows drive letter: C:/x and /x are the same file here
+    w=${w,,}
+    w=${w%.exe}
+    printf '%s' "$w"
 }
 
 dashboard_install_root() {
-    local root="$HOME/.claude/scripts"
-    if dashboard_on_windows && command -v cygpath >/dev/null 2>&1; then
-        cygpath -m "$root"
+    # Cached: dashboard_command_is_ours asks for it once per command word,
+    # and re-running cygpath per word made a 300-word command line take
+    # minutes on Windows. Keyed on $HOME so a changed HOME never reads stale.
+    if [ "${CTX_GUARD_INSTALL_ROOT_HOME:-}" = "$HOME" ] && [ -n "${CTX_GUARD_INSTALL_ROOT_CACHE:-}" ]; then
+        printf '%s' "$CTX_GUARD_INSTALL_ROOT_CACHE"
         return 0
     fi
-    echo "$root"
+    local root="$HOME/.claude/scripts"
+    if dashboard_on_windows && command -v cygpath >/dev/null 2>&1; then
+        root=$(cygpath -m "$root")
+    fi
+    CTX_GUARD_INSTALL_ROOT_HOME=$HOME
+    CTX_GUARD_INSTALL_ROOT_CACHE=$root
+    printf '%s' "$root"
 }
 
 # This install's folder as lower-case path words, once as written and once with symlinks
 # resolved, one per line. Only servers under it belong to this HOME.
+# Cached in a global: dashboard_command_is_ours asks for it once per command
+# word, and re-running cygpath/pwd -P per word made a 300-word command line
+# take minutes on Windows. Keyed on $HOME so a changed HOME never reads stale.
 dashboard_install_roots() {
-    local root real
+    if [ "${CTX_GUARD_INSTALL_ROOTS_HOME:-}" = "$HOME" ] && [ -n "${CTX_GUARD_INSTALL_ROOTS_CACHE:-}" ]; then
+        printf '%s' "$CTX_GUARD_INSTALL_ROOTS_CACHE"
+        return 0
+    fi
+    local root real out
     root=$(dashboard_install_root)
-    dashboard_path_word "${root%/}"
-    echo
-    real=$(cd "$root" 2>/dev/null && pwd -P) || return 0
-    [ "$real" = "$root" ] || { dashboard_path_word "${real%/}"; echo; }
+    out=$(dashboard_path_word "${root%/}")
+    out="$out"$'\n'
+    real=$(cd "$root" 2>/dev/null && pwd -P) || { CTX_GUARD_INSTALL_ROOTS_HOME=$HOME; CTX_GUARD_INSTALL_ROOTS_CACHE=$out; printf '%s' "$out"; return 0; }
+    if [ "$real" != "$root" ]; then
+        out="$out$(dashboard_path_word "${real%/}")"$'\n'
+    fi
+    CTX_GUARD_INSTALL_ROOTS_HOME=$HOME
+    CTX_GUARD_INSTALL_ROOTS_CACHE=$out
+    printf '%s' "$out"
 }
 
 dashboard_resolved_path() {
@@ -101,10 +168,17 @@ dashboard_word_forms() {
 
 dashboard_form_under_roots() {
     local form=$1 root
+    # Populate the cache in this shell once; process substitution would
+    # lose the assignment, so read the cached global instead.
+    if [ "${CTX_GUARD_INSTALL_ROOTS_HOME:-}" != "$HOME" ] || [ -z "${CTX_GUARD_INSTALL_ROOTS_CACHE:-}" ]; then
+        dashboard_install_roots >/dev/null
+    fi
     while IFS= read -r root; do
         [ -n "$root" ] || continue
         case "$form" in "$root"/*) return 0 ;; esac
-    done < <(dashboard_install_roots)
+    done <<EOF
+$CTX_GUARD_INSTALL_ROOTS_CACHE
+EOF
     return 1
 }
 
@@ -118,7 +192,11 @@ dashboard_word_under_install() {
 }
 
 dashboard_word_is_compiled() {
-    local w; w=$(dashboard_path_word "$1")
+    # Inline the path-word spelling: a $(dashboard_path_word) subshell per
+    # word cost ~24ms each on Windows, so a 300-word command line took minutes.
+    local w=${1//\\//}
+    w=${w#??:}  # drop a Windows drive letter: C:/x and /x are the same file here
+    w=${w,,%.exe}
     case "$w" in
         */ctx-guard-dashboard) dashboard_word_under_install "$1" ;;
         *) return 1 ;;
@@ -126,7 +204,9 @@ dashboard_word_is_compiled() {
 }
 
 dashboard_word_is_python() {
-    local w; w=$(dashboard_path_word "$1")
+    local w=${1//\\//}
+    w=${w#??:}
+    w=${w,,%.exe}
     case "$w" in
         */dashboard/server.py) dashboard_word_under_install "$1" ;;
         *) return 1 ;;
@@ -155,7 +235,10 @@ dashboard_command_has_relative_script() {
 
 dashboard_cwd_is_install_dashboard() {
     local cwd root
+    # The PEB CurrentDirectory ends in a backslash; strip both separators
+    # before the path-word spelling, or the trailing one survives as /.
     cwd=$(dashboard_path_word "${1%/}")
+    cwd=${cwd%/}
     while IFS= read -r root; do
         [ -n "$root" ] || continue
         [ "$cwd" = "$root/dashboard" ] && return 0
@@ -164,7 +247,7 @@ dashboard_cwd_is_install_dashboard() {
 }
 
 dashboard_word_starts_a_path() {
-    case "${1#\"}" in
+    case "$1" in
         /* | [A-Za-z]:*) return 0 ;;
     esac
     return 1
@@ -176,6 +259,8 @@ dashboard_path_candidates() {
     local start end last candidate
     read -r -a words <<<"$1"
     [ "${#words[@]}" -gt 0 ] || return 0
+    # Windows command lines quote paths with spaces; the quotes are not part of the path.
+    words=("${words[@]//\"/}")
     printf '%s\n' "${words[@]}"
     for ((start = 0; start < ${#words[@]}; start++)); do
         dashboard_word_starts_a_path "${words[start]}" || continue
@@ -183,7 +268,6 @@ dashboard_path_candidates() {
         [ "$last" -le "${#words[@]}" ] || last=${#words[@]}
         for ((end = start + 1; end < last; end++)); do
             candidate="${words[*]:start:end-start+1}"
-            candidate=${candidate#\"}; candidate=${candidate%\"}
             [ -f "$candidate" ] && printf '%s\n' "$candidate"
         done
     done
@@ -225,15 +309,6 @@ dashboard_pid_alive() {
             grep -q "\"$1\"" && return 0
         return 1
     fi
-    # A zombie still answers kill -0, so check its state too: a listener
-    # started by the test process is its child until reaped.
-    if [ -r "/proc/$1/stat" ]; then
-        [ "$(sed -n 's/.*) \([A-Z]\).*/\1/p' "/proc/$1/stat" 2>/dev/null)" = "Z" ] && return 1
-    else
-        case "$(ps -o stat= -p "$1" 2>/dev/null)" in
-            *Z*) return 1 ;;
-        esac
-    fi
     kill -0 "$1" 2>/dev/null
 }
 
@@ -270,21 +345,24 @@ dashboard_stop_for_upgrade() {
 }
 
 idle_compact_command_is_worker() {
-    # Windows command lines use backslashes, and Git Bash rewrites HOME to its
-    # /tmp form, so normalize both sides and try both HOME spellings.
-    case "$1" in
-        *idle-compact*--worker*) ;;
-        *) return 1 ;;
-    esac
-    local cmd=${1//\\/\/} home=${HOME//\\/\/}
-    local win_home
-    win_home=$(cygpath -m "$HOME" 2>/dev/null || printf '%s' "$HOME")
-    win_home=${win_home//\\/\/}
+    # Compare in one spelling: Windows command lines use backslashes and a
+    # drive letter, $HOME in bash is MSYS form (/tmp/...), so spell $HOME the
+    # Windows way first, then lower-case both and use / separators.
+    local cmd home
+    cmd=${1//\\//}
+    cmd=${cmd,,}
+    if [ "${CTX_GUARD_IDLE_HOME:-}" != "$HOME" ] || [ -z "${CTX_GUARD_IDLE_HOME_WORD:-}" ]; then
+        home=$HOME
+        if command -v cygpath >/dev/null 2>&1; then
+            home=$(cygpath -m "$HOME" 2>/dev/null) || home=$HOME
+        fi
+        home=${home//\\//}
+        CTX_GUARD_IDLE_HOME=$HOME
+        CTX_GUARD_IDLE_HOME_WORD=${home,,}
+    fi
+    home=$CTX_GUARD_IDLE_HOME_WORD
     case "$cmd" in
-        "$home/.claude/scripts/"*/idle-compact" --worker "* | *" $home/.claude/scripts/"*/idle-compact" --worker "* | \
-        "$win_home/.claude/scripts/"*/idle-compact" --worker "* | *" $win_home/.claude/scripts/"*/idle-compact" --worker "* | \
-        "$home/.claude/scripts/"*/idle-compact.exe" --worker "* | *" $home/.claude/scripts/"*/idle-compact.exe" --worker "* | \
-        "$win_home/.claude/scripts/"*/idle-compact.exe" --worker "* | *" $win_home/.claude/scripts/"*/idle-compact.exe" --worker "*) return 0 ;;
+        "$home/.claude/scripts/"*/idle-compact" --worker "* | *" $home/.claude/scripts/"*/idle-compact" --worker "* | "$home/.claude/scripts/"*/idle-compact.exe" --worker "* | *" $home/.claude/scripts/"*/idle-compact.exe" --worker "*) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -306,9 +384,11 @@ dashboard_stop_for_uninstall() {
 
 idle_compact_worker_pids() {
     if dashboard_on_windows; then
-        powershell -NoProfile -NonInteractive -Command \
-            '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }' 2>/dev/null |
-        while read -r pid command; do
+        # ps lists MSYS pids, which taskkill cannot use; ask Windows instead.
+        powershell -NoProfile -NonInteractive -Command '
+            [Console]::OutputEncoding=[System.Text.Encoding]::UTF8
+            Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)`t$($_.CommandLine)" }
+        ' 2>/dev/null | while IFS=$'\t' read -r pid command; do
             if idle_compact_command_is_worker "$command"; then
                 echo "$pid"
             fi
@@ -359,25 +439,17 @@ dashboard_developer_tools_missing() {
 }
 
 dashboard_real_python() {
-    local py candidate
-    if [ -n "${PYTHON:-}" ]; then
-        set -- "$PYTHON"
-    else
-        set -- python3 python py
+    local py
+    py=$(command -v "${PYTHON:-python3}") || return 1
+    # The Windows Store alias is a 0-byte reparse point, not a real interpreter.
+    if [ ! -s "$py" ] && [ "${PYTHON:-python3}" = python3 ]; then
+        py=$(command -v python) || return 1
+        [ -s "$py" ] || return 1
     fi
-    for candidate in "$@"; do
-        py=$(command -v "$candidate") || continue
-        [ -n "$py" ] || continue
-        if [ "$py" = "${CTX_GUARD_MACOS_PYTHON_STUB:-/usr/bin/python3}" ]; then
-            dashboard_developer_tools_missing && continue
-            echo "$py"
-            return 0
-        fi
-        "$py" -c 'import sys' >/dev/null 2>&1 || continue
-        echo "$py"
-        return 0
-    done
-    return 1
+    if [ "$(dashboard_path_word "$py")" = "$(dashboard_path_word "${CTX_GUARD_MACOS_PYTHON_STUB:-/usr/bin/python3}")" ] && dashboard_developer_tools_missing; then
+        return 1
+    fi
+    echo "$py"
 }
 
 dashboard_try_start() {
