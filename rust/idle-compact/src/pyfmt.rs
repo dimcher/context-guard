@@ -1,5 +1,6 @@
 //! Python-compatible text and value helpers, so error text, truthiness and string slicing match the Python hook.
 use serde_json::Value;
+#[cfg(unix)]
 use std::ffi::CStr;
 use std::io;
 
@@ -113,6 +114,7 @@ pub fn repr_str(text: &str) -> String {
     out
 }
 
+#[cfg(unix)]
 fn strerror(code: i32) -> String {
     unsafe {
         let message = libc::strerror(code);
@@ -121,6 +123,11 @@ fn strerror(code: i32) -> String {
         }
         CStr::from_ptr(message).to_string_lossy().into_owned()
     }
+}
+
+#[cfg(windows)]
+fn strerror(code: i32) -> String {
+    std::io::Error::from_raw_os_error(code).to_string()
 }
 
 /// Text of a Python `OSError` for `path`, such as `[Errno 2] No such file or directory: '/x'`.
@@ -227,12 +234,23 @@ mod tests {
         assert_eq!(rstrip("x  \n"), "x");
     }
 
+    #[cfg(unix)]
     #[test]
     fn io_text_formats_errno_with_path() {
         let error = io::Error::from_raw_os_error(2);
         assert_eq!(
             io_text(&error, "/x"),
             "[Errno 2] No such file or directory: '/x'"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn io_text_formats_errno_with_path() {
+        let error = io::Error::from_raw_os_error(2);
+        assert_eq!(
+            io_text(&error, "/x"),
+            "[Errno 2] The system cannot find the file specified. (os error 2): '/x'"
         );
     }
 

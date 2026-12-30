@@ -126,7 +126,7 @@ fn windows_script(path: &str) -> bool {
 fn hook_command(hook: &str, path: &str, remaining: &[String]) -> Vec<String> {
     let mut argv = Vec::new();
     if path.ends_with(".py") || !executable(path) || windows_script(path) {
-        argv.push(own_python().unwrap_or_else(|| needs_python(hook, path)));
+        argv.extend(own_python().unwrap_or_else(|| needs_python(hook, path)));
     } else if python_script_without_python(path) {
         needs_python(hook, path);
     }
