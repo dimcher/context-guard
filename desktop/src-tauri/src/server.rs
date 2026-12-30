@@ -135,24 +135,57 @@ const MISSING_DASHBOARD: &str = "Could not locate the dashboard folder (index.ht
 const MISSING_SCRIPT: &str =
     "Could not locate dashboard/server.py. Searched app bundle, Homebrew, and ~/.claude/scripts/";
 
-/// Find a usable Python 3 interpreter across platforms.
+/// Find a usable Python 3.10+ interpreter across platforms, as the argv prefix
+/// to run a Python script with. `server.py` uses `X | None` syntax, so a 3.9
+/// default (the `py` launcher's, or `C:\Python39`) is not enough.
 #[cfg(target_os = "windows")]
-pub fn find_python() -> String {
-    real_python().unwrap_or_else(|| "python".to_string())
+pub fn find_python() -> Vec<String> {
+    real_python().unwrap_or_else(|| vec!["python".to_string()])
 }
 
-/// A Python that exists as a file: the recorded one, a known install folder, or one on PATH.
+/// A Python 3.10+ interpreter: the recorded one, `py -3.10`, a known install
+/// folder, or one on PATH. Each candidate is run, so a 3.9 install is skipped.
 #[cfg(target_os = "windows")]
-pub fn real_python() -> Option<String> {
-    recorded_python()
-        .or_else(|| first_file(known_windows_python()))
-        .or_else(|| on_path(["py.exe", "python.exe", "python3.exe"]))
+pub fn real_python() -> Option<Vec<String>> {
+    if let Some(recorded) = recorded_python() {
+        return Some(vec![recorded]);
+    }
+    if on_path(["py.exe"]).is_some() {
+        let argv = vec!["py".to_string(), "-3.10".to_string()];
+        if python_ok(&argv) {
+            return Some(argv);
+        }
+    }
+    first_python_ok(known_windows_python())
+        .or_else(|| first_python_ok(on_path_all(["python.exe", "python3.exe"])))
+}
+
+/// Run `argv` with `-c` and report whether it is a Python 3.10+ interpreter.
+#[cfg(target_os = "windows")]
+fn python_ok(argv: &[String]) -> bool {
+    let mut cmd = std::process::Command::new(&argv[0]);
+    cmd.args(&argv[1..])
+        .arg("-c")
+        .arg("import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::null());
+    cmd.status().map(|s| s.success()).unwrap_or(false)
+}
+
+/// The first candidate that runs and is Python 3.10+, as a one-element argv.
+#[cfg(target_os = "windows")]
+fn first_python_ok(candidates: impl IntoIterator<Item = String>) -> Option<Vec<String>> {
+    candidates
+        .into_iter()
+        .find(|path| Path::new(path).is_file() && python_ok(&[path.clone()]))
+        .map(|path| vec![path])
 }
 
 /// A Python that exists as a file: the one the installer recorded.
 #[cfg(not(target_os = "windows"))]
-pub fn real_python() -> Option<String> {
-    recorded_python()
+pub fn real_python() -> Option<Vec<String>> {
+    recorded_python().map(|path| vec![path])
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -160,6 +193,8 @@ fn first_file(candidates: impl IntoIterator<Item = String>) -> Option<String> {
     candidates.into_iter().find(|p| Path::new(p).is_file())
 }
 
+/// Known Windows install folders, newest first: the `Programs\Python\Python3xx`
+/// layout and the newer `%LOCALAPPDATA%\Python\pythoncore-3xx-64` layout.
 #[cfg(target_os = "windows")]
 fn known_windows_python() -> impl Iterator<Item = String> {
     let local_app_data = std::env::var("LOCALAPPDATA").unwrap_or_default();
@@ -169,24 +204,37 @@ fn known_windows_python() -> impl Iterator<Item = String> {
         .map(|v| format!(r"{}\Programs\Python\Python{}\python.exe", local_app_data, v));
     let system =
         ["313", "312", "311"].map(|v| format!(r"{}\Python{}\python.exe", program_files, v));
-    user.into_iter().chain(system)
+    let core = ["315", "314", "313", "312", "311", "310"]
+        .map(|v| format!(r"{}\Python\pythoncore-3{}-64\python.exe", local_app_data, v));
+    user.into_iter().chain(system).chain(core)
 }
 
 #[cfg(target_os = "windows")]
 fn on_path<const N: usize>(names: [&str; N]) -> Option<String> {
-    let path = std::env::var_os("PATH")?;
+    on_path_all(names).into_iter().next()
+}
+
+/// Every `name` found on PATH, in PATH order.
+#[cfg(target_os = "windows")]
+fn on_path_all<const N: usize>(names: [&str; N]) -> Vec<String> {
+    let Some(path) = std::env::var_os("PATH") else {
+        return Vec::new();
+    };
     let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-    names.iter().find_map(|name| {
-        dirs.iter()
-            .map(|dir| dir.join(name))
-            .find(|candidate| candidate.is_file())
-            .map(|found| found.to_string_lossy().to_string())
-    })
+    names
+        .iter()
+        .flat_map(|name| {
+            dirs.iter()
+                .map(move |dir| dir.join(name))
+                .filter(|candidate| candidate.is_file())
+                .map(|found| found.to_string_lossy().to_string())
+        })
+        .collect()
 }
 
 #[cfg(not(target_os = "windows"))]
-fn find_python() -> String {
-    pick_python(recorded_python(), &python_search_dirs())
+fn find_python() -> Vec<String> {
+    vec![pick_python(recorded_python(), &python_search_dirs())]
 }
 
 /// The interpreter the installer recorded in `~/.claude/context-guard/python`.
@@ -319,8 +367,8 @@ const COMPILED_SERVER: &str = "ctx-guard-dashboard";
 const COMPILED_SERVER: &str = "ctx-guard-dashboard.exe";
 
 /// The compiled server when it is installed and executable and `CTX_GUARD_COMPILED`
-/// is not `off`, else the Python interpreter that runs `server.py`.
-fn server_program() -> String {
+/// is not `off`, else the Python argv prefix that runs `server.py`.
+fn server_program() -> Vec<String> {
     if COMPILED_FAILED.load(Ordering::Relaxed) {
         return find_python();
     }
@@ -340,11 +388,11 @@ fn server_program() -> String {
 fn pick_server_program(
     compiled: Option<std::path::PathBuf>,
     switch: Option<String>,
-    python: impl FnOnce() -> String,
-) -> String {
+    python: impl FnOnce() -> Vec<String>,
+) -> Vec<String> {
     match compiled {
         Some(path) if switch.as_deref() != Some("off") && is_executable(&path) => {
-            path.to_string_lossy().to_string()
+            vec![path.to_string_lossy().to_string()]
         }
         _ => python(),
     }
@@ -382,9 +430,10 @@ fn server_args(program: &str, script: &str) -> Vec<String> {
     }
 }
 
-fn spawn_server(program: &str, script: &str) -> std::io::Result<(Child, StderrTail)> {
-    let mut command = Command::new(program);
-    crate::proc::hide_console_async(command.args(server_args(program, script)));
+fn spawn_server(program: &[String], script: &str) -> std::io::Result<(Child, StderrTail)> {
+    let mut command = Command::new(&program[0]);
+    command.args(&program[1..]);
+    crate::proc::hide_console_async(command.args(server_args(&program[0], script)));
     let mut child = command
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -463,21 +512,21 @@ async fn launch_server() -> Result<(), Box<dyn std::error::Error + Send + Sync>>
     }
 
     let program = server_program();
-    let entry = server_entry(&program)?;
+    let entry = server_entry(&program[0])?;
     match start_with(&program, &entry).await {
-        Err(error) if is_compiled(&program) => fall_back_to_python(error).await.map_err(Into::into),
+        Err(error) if is_compiled(&program[0]) => fall_back_to_python(error).await.map_err(Into::into),
         result => result.map_err(Into::into),
     }
 }
 
-/// The recorded Python and `server.py` to fall back to after the compiled server failed with
-/// `error`. Without a recorded Python the compiled server's own error is what is reported.
+/// The Python 3.10+ argv and `server.py` to fall back to after the compiled server failed
+/// with `error`. Without a Python the compiled server's own error is what is reported.
 fn python_fallback(
     error: String,
-    recorded: Option<String>,
+    python: Option<Vec<String>>,
     script: Option<String>,
-) -> Result<(String, String), String> {
-    let python = recorded.ok_or_else(|| error.clone())?;
+) -> Result<(Vec<String>, String), String> {
+    let python = python.ok_or_else(|| error.clone())?;
     let script = script.ok_or_else(|| format!("{error}\n{MISSING_SCRIPT}"))?;
     Ok((python, script))
 }
@@ -522,12 +571,12 @@ pub async fn restart_dashboard_on_purpose() -> Result<(), String> {
 /// Ten, not five: a cold Python start on Windows (first run, Defender scan) can take
 /// longer than five seconds, and giving up early left the popover on "Server down".
 /// Each attempt sleeps 1s then health-checks (up to 3s), so the worst case is ~40s.
-async fn start_with(program: &str, script: &str) -> Result<(), String> {
-    log::info!("Starting dashboard server: {} {}", program, script);
+async fn start_with(program: &[String], script: &str) -> Result<(), String> {
+    log::info!("Starting dashboard server: {} {}", program.join(" "), script);
 
     let (child, tail) = spawn_server(program, script).map_err(|error| {
         start_failure_message(
-            program,
+            &program.join(" "),
             script,
             &format!("could not start ({})", error),
             &Arc::default(),
@@ -542,7 +591,12 @@ async fn start_with(program: &str, script: &str) -> Result<(), String> {
         sleep(Duration::from_millis(500)).await;
         if let Some(status) = server_exit_status().await {
             let reason = format!("exited immediately ({})", status);
-            return Err(start_failure_message(program, script, &reason, &tail));
+            return Err(start_failure_message(
+                &program.join(" "),
+                script,
+                &reason,
+                &tail,
+            ));
         }
         if let Ok(true) = check_server_health().await {
             log::info!("Dashboard server is healthy (attempt {})", attempt);
@@ -552,7 +606,7 @@ async fn start_with(program: &str, script: &str) -> Result<(), String> {
     }
 
     Err(start_failure_message(
-        program,
+        &program.join(" "),
         script,
         "did not become healthy after 10 checks",
         &tail,
@@ -680,12 +734,12 @@ async fn restart_server(consecutive_failures: &mut u32) {
     stop_dashboard_server().await;
     give_up_on_compiled_server();
     let mut program = server_program();
-    log::info!("Restarting dashboard server: {}", program);
+    log::info!("Restarting dashboard server: {}", program.join(" "));
     let mut spawned = spawn_entry(&program);
     if spawned.is_err() && COMPILED_FAILED.swap(false, Ordering::Relaxed) {
         log::warn!(
             "Could not start {}; going back to the compiled server",
-            program
+            program.join(" ")
         );
         program = server_program();
         spawned = spawn_entry(&program);
@@ -707,15 +761,15 @@ async fn restart_server(consecutive_failures: &mut u32) {
             if healthy {
                 log::info!("Dashboard server restarted successfully");
             } else {
-                log::error!("Dashboard server did not answer after restart: {}", program);
+                log::error!("Dashboard server did not answer after restart: {}", program.join(" "));
             }
         }
-        Err(e) => log::error!("Failed to restart dashboard server {}: {}", program, e),
+        Err(e) => log::error!("Failed to restart dashboard server {}: {}", program.join(" "), e),
     }
 }
 
-fn spawn_entry(program: &str) -> Result<(Child, StderrTail), String> {
-    let entry = server_entry(program)?;
+fn spawn_entry(program: &[String]) -> Result<(Child, StderrTail), String> {
+    let entry = server_entry(&program[0])?;
     spawn_server(program, &entry).map_err(|error| error.to_string())
 }
 
@@ -724,13 +778,13 @@ fn may_restart(health_checks_on: bool, stopped_on_purpose: bool) -> bool {
     health_checks_on && !stopped_on_purpose
 }
 
-/// Python takes over from a compiled server that stopped answering only when one is recorded.
-fn compiled_gives_way(is_compiled: bool, recorded: Option<&str>) -> bool {
-    is_compiled && recorded.is_some()
+/// Python takes over from a compiled server that stopped answering only when one is found.
+fn compiled_gives_way(is_compiled: bool, python: Option<Vec<String>>) -> bool {
+    is_compiled && python.is_some()
 }
 
 fn give_up_on_compiled_server() {
-    if compiled_gives_way(is_compiled(&server_program()), real_python().as_deref()) {
+    if compiled_gives_way(is_compiled(&server_program()[0]), real_python()) {
         log::warn!("Compiled dashboard server stopped answering; switching to server.py");
         COMPILED_FAILED.store(true, Ordering::Relaxed);
     }
@@ -880,18 +934,18 @@ mod tests {
         let dir = dir_with(&["ctx-guard-dashboard"]);
         let binary = dir.join("ctx-guard-dashboard");
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let picked = pick_server_program(Some(binary.clone()), None, || "py".to_string());
-        assert_eq!(picked, binary.to_string_lossy());
-        let off = pick_server_program(Some(binary), Some("off".to_string()), || "py".to_string());
-        assert_eq!(off, "py");
+        let picked = pick_server_program(Some(binary.clone()), None, || vec!["py".to_string()]);
+        assert_eq!(picked, vec![binary.to_string_lossy().to_string()]);
+        let off = pick_server_program(Some(binary), Some("off".to_string()), || vec!["py".to_string()]);
+        assert_eq!(off, vec!["py".to_string()]);
     }
 
     #[test]
     fn python_runs_when_compiled_server_is_not_executable() {
         let dir = dir_with(&["ctx-guard-dashboard", "not-executable"]);
         let binary = dir.join("ctx-guard-dashboard");
-        let picked = pick_server_program(Some(binary), None, || "py".to_string());
-        assert_eq!(picked, "py");
+        let picked = pick_server_program(Some(binary), None, || vec!["py".to_string()]);
+        assert_eq!(picked, vec!["py".to_string()]);
     }
 
     #[test]
@@ -936,14 +990,14 @@ mod tests {
     fn a_recorded_python_with_a_script_is_the_fallback() {
         let result = python_fallback(
             "e".into(),
-            Some("/p/python".into()),
+            Some(vec!["/p/python".to_string()]),
             Some("/x/server.py".into()),
         );
         assert_eq!(
             result,
-            Ok(("/p/python".to_string(), "/x/server.py".to_string()))
+            Ok((vec!["/p/python".to_string()], "/x/server.py".to_string()))
         );
-        let no_script = python_fallback("e".into(), Some("/p/python".into()), None);
+        let no_script = python_fallback("e".into(), Some(vec!["/p/python".to_string()]), None);
         assert_eq!(no_script, Err(format!("e\n{MISSING_SCRIPT}")));
     }
 
@@ -966,7 +1020,7 @@ mod tests {
 
     #[test]
     fn a_silent_compiled_server_gives_way_only_to_a_recorded_python() {
-        assert!(compiled_gives_way(true, Some("/p/python")));
+        assert!(compiled_gives_way(true, Some(vec!["/p/python".to_string()])));
         assert!(!compiled_gives_way(true, None));
         assert!(!compiled_gives_way(false, Some("/p/python")));
     }

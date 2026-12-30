@@ -4,6 +4,9 @@ All notable changes to context-guard are documented here.
 
 ## [Unreleased]
 
+### Fixed
+- Windows: the dashboard fallback now runs `server.py` with a Python 3.10+ interpreter. The tray and `ctx-guard-cli` picked `py.exe` or `python.exe` by name, whose default on this machine is 3.9, and `server.py` uses `X | None` syntax, so the server exited immediately with a `TypeError`. Both now try `py -3.10` first, then scan the known install folders (including `%LOCALAPPDATA%\Python\pythoncore-3xx-64`) and PATH, running each candidate to confirm it is 3.10+.
+
 ### Features
 - Copilot context: `.github/copilot-instructions.md` now lists every hook and Rust crate and documents the Windows rules (`USERPROFILE`, `py` launcher, MSVC toolchain). Path-specific `.github/instructions/*.instructions.md` files (hooks, rust, tests, docs, windows, dashboard) apply by glob, `AGENTS.md` carries the same rules for the Copilot CLI, `.vscode/settings.json` enables Copilot Chat with Git Bash, and `.github/prompts/ctx-status.prompt.md` reports the live context-guard state.
 

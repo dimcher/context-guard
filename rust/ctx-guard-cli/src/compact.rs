@@ -31,7 +31,7 @@ pub fn compact() {
 
 const SESSION_FLAG: &str = "--compact-session";
 
-fn session_python() -> String {
+fn session_python() -> Vec<String> {
     preferred_python().unwrap_or_else(|| {
         warn("Error: compact-session needs Python 3 to run the idle-compact hook, and python3 was not found.");
         exit(1)
@@ -43,12 +43,11 @@ fn python_argv(session_id: &str, cli_file: &str) -> Vec<String> {
         warn("Error: hook 'idle-compact' not found.");
         exit(1)
     };
-    vec![
-        session_python(),
-        hook,
-        SESSION_FLAG.into(),
-        session_id.into(),
-    ]
+    let mut argv = session_python();
+    argv.push(hook);
+    argv.push(SESSION_FLAG.into());
+    argv.push(session_id.into());
+    argv
 }
 
 fn session_argv(session_id: &str, cli_file: &str) -> Vec<String> {

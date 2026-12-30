@@ -104,12 +104,15 @@ pub(crate) fn ours_is_running(port: &str) -> bool {
 }
 
 pub(crate) fn python_server(server: &str, port: &str) -> Option<Vec<String>> {
-    let python = preferred_python()?;
+    let mut argv = preferred_python()?;
     if !is_file(server) {
         warn("Error: dashboard/server.py not found.");
         exit(1)
     }
-    Some(vec![python, server.into(), "--port".into(), port.into()])
+    argv.push(server.into());
+    argv.push("--port".into());
+    argv.push(port.into());
+    Some(argv)
 }
 
 pub(crate) fn compiled_server(server: &str, port: &str) -> Option<Vec<String>> {
