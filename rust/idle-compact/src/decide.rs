@@ -354,7 +354,7 @@ fn transcript_mtime(path: &str) -> R<f64> {
     {
         use std::os::unix::fs::MetadataExt;
         let meta = fs::metadata(path).map_err(|error| io_text(&error, path))?;
-        return Ok(meta.mtime() as f64 + meta.mtime_nsec() as f64 * 1e-9);
+        Ok(meta.mtime() as f64 + meta.mtime_nsec() as f64 * 1e-9)
     }
     #[cfg(not(unix))]
     {
