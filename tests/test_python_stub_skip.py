@@ -13,6 +13,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+BASH = (
+    "C:/Program Files/Git/bin/bash.exe"
+    if os.name == "nt"
+    else (shutil.which("bash") or "/bin/bash")
+)
+
 ROOT = Path(__file__).parent.parent
 SCRIPTS = ("install.sh", "update.sh")
 FUNCTIONS = (
@@ -65,6 +71,7 @@ def write_tool(path, body):
     return path
 
 
+@unittest.skipIf(os.name == "nt", "macOS-only: /bin/bash, xcode-select, symlinks")
 class PythonStubSkip(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -94,7 +101,7 @@ class PythonStubSkip(unittest.TestCase):
         }
         source = harness_source(script) + call + "\n"
         return subprocess.run(
-            ["/bin/bash", "-c", source], env=env, capture_output=True, text=True, timeout=60
+            [BASH, "-c", source], env=env, capture_output=True, text=True, timeout=60
         )
 
     def stub_ran(self):

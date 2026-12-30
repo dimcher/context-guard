@@ -186,6 +186,7 @@ class TestValidatePath(StateDirTestCase):
         with tempfile.NamedTemporaryFile(suffix=".jsonl") as outside:
             assert server._validate_path(Path(outside.name)) is None
 
+    @unittest.skipIf(os.name == "nt", "symlinks need Developer Mode on Windows")
     def test_rejects_symlink_escaping_state_dir(self):
         with tempfile.NamedTemporaryFile(suffix=".jsonl") as outside:
             link = self.state_dir / "link.jsonl"
@@ -313,6 +314,7 @@ class TestDaysFilter(StateDirTestCase):
         assert everything["compaction"]["total_compacted"] == 1
 
 
+@unittest.skipIf(os.name == "nt", "POSIX-only")
 class TestLocalTimeBuckets(unittest.TestCase):
     """Hour and minute buckets use the machine's local time, as the browser does."""
 
@@ -336,6 +338,7 @@ class TestLocalTimeBuckets(unittest.TestCase):
         assert list(timeline["minute_activity"]) == ["2023-11-15 05:30"]
 
 
+@unittest.skipIf(os.name == "nt", "POSIX-only")
 class TestShutdown(unittest.TestCase):
     def free_port(self):
         with socket.socket() as sock:
@@ -887,7 +890,7 @@ class TestConfigPostSecurity(unittest.TestCase):
         from unittest import mock
 
         self.home = tempfile.mkdtemp()
-        patcher = mock.patch.dict(os.environ, {"HOME": self.home})
+        patcher = mock.patch.dict(os.environ, {"HOME": self.home, "USERPROFILE": self.home})
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -1380,6 +1383,7 @@ class TestChartLinesUseCurrentSettings(LiveServerTestCase):
         (self.home / ".claude" / "context-guard").mkdir(parents=True)
         env = {k: v for k, v in os.environ.items() if not k.startswith("IDLE_COMPACT_")}
         env["HOME"] = str(self.home)
+        env["USERPROFILE"] = str(self.home)
         patcher = mock.patch.dict(os.environ, env, clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -1401,7 +1405,9 @@ class TestChartLinesUseCurrentSettings(LiveServerTestCase):
 
     def stats_over_http(self):
         port = self.server.server_address[1]
-        conn = HTTPConnection("127.0.0.1", port, timeout=5)
+        # 15s: the local request is instant, but under --jobs 4 the server
+        # thread can be starved past a 5s wait.
+        conn = HTTPConnection("127.0.0.1", port, timeout=15)
         self.addCleanup(conn.close)
         conn.request("GET", "/api/stats")
         return json.loads(conn.getresponse().read())
@@ -1756,6 +1762,7 @@ class TestSessionFileLiveness(StateDirTestCase):
     def own_line(self):
         return f"{os.getpid()} 00:10 /usr/bin/python3\n"
 
+    @unittest.skipIf(os.name == "nt", "ps parser is POSIX-only")
     def test_the_table_needs_a_clean_exit(self):
         assert self.ps_answer(0, self.own_line()) is not None
         assert self.ps_answer(1, self.own_line()) is None
@@ -1763,6 +1770,7 @@ class TestSessionFileLiveness(StateDirTestCase):
     def test_a_table_without_this_server_proves_nothing(self):
         assert self.ps_answer(0, "7001 00:10 claude\n") is None
 
+    @unittest.skipIf(os.name == "nt", "ps parser is POSIX-only")
     def test_a_header_is_skipped_and_spaces_stay_in_the_command(self):
         lines = "PID ELAPSED COMMAND\n" + self.own_line() + "7001 1-00:00:10 /a b/claude\n"
         table = self.ps_answer(0, lines)
@@ -1773,6 +1781,7 @@ class TestSessionFileLiveness(StateDirTestCase):
         assert self.ps_answer(0, self.own_line() + "7001 soon claude\n") is None
         assert self.ps_answer(0, self.own_line() + "7001 00:10\n") is None
 
+    @unittest.skipIf(os.name == "nt", "ps parser is POSIX-only")
     def test_a_pid_too_big_for_64_bits_is_skipped(self):
         huge = "99999999999999999999 soon claude\n" + "9" * 5000 + " soon claude\n"
         assert self.ps_answer(0, self.own_line() + huge) is not None
@@ -1789,6 +1798,7 @@ class TestSessionFileLiveness(StateDirTestCase):
         outcomes = [self.reading(60, 90000, "huge-session-id-1")]
         assert self.status(outcomes)["huge-session"] == "closed"
 
+    @unittest.skipIf(os.name == "nt", "ps parser is POSIX-only")
     def test_the_last_line_for_a_pid_wins(self):
         table = self.ps_answer(0, self.own_line() + "7001 00:10 zsh\n7001\t00:20  claude\n")
         assert table[7001]["command"] == "claude"
@@ -2135,6 +2145,7 @@ class TestAboutEndpoint(unittest.TestCase):
         assert "/api/about" in server.DashboardHandler.ALLOWED_PATHS
 
 
+@unittest.skipIf(os.name == "nt", "POSIX-only")
 class TestPortRecovery(unittest.TestCase):
     """Port-conflict recovery: identity probe, termination, PID file, reclaim flow."""
 

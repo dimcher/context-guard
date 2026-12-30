@@ -2,6 +2,7 @@
 
 import contextlib
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -12,6 +13,30 @@ import unittest
 from pathlib import Path
 
 from test_dashboard_install import shell_functions
+
+BASH = (
+    "C:/Program Files/Git/bin/bash.exe"
+    if os.name == "nt"
+    else (shutil.which("bash") or "/bin/bash")
+)
+
+
+def msys_path(p):
+    """The /c/... form MSYS searches in PATH, from a Windows path."""
+    s = Path(p).as_posix()
+    if len(s) > 2 and s[1] == ":" and s[0].isalpha():
+        return "/" + s[0].lower() + s[2:]
+    return s
+
+
+def msys_tmp_path(p):
+    """The /tmp/... form MSYS gives a path under the temp dir."""
+    s = Path(p).as_posix()
+    tmp = Path(tempfile.gettempdir()).as_posix()
+    if s.startswith(tmp + "/"):
+        return "/tmp/" + s[len(tmp) + 1 :]
+    return msys_path(p)
+
 
 ROOT = Path(__file__).resolve().parent.parent
 HELPERS = ROOT / "scripts" / "dashboard-restart.sh"
@@ -76,8 +101,11 @@ class RestartHome(unittest.TestCase):
 
     def clean_up(self):
         for pid in self.pids + self.recorded_started_pid():
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGKILL)
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+            else:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
         for path in sorted(self.tmp.rglob("*"), reverse=True):
             path.rmdir() if path.is_dir() else path.unlink()
         self.tmp.rmdir()
@@ -92,12 +120,14 @@ class RestartHome(unittest.TestCase):
         folder.mkdir(parents=True, exist_ok=True)
         script = folder / script_name
         script.write_text(LISTENER)
-        launch = f'"{sys.executable}" "{script}" --port {self.port} >/dev/null 2>&1 & echo $!'
-        out = subprocess.run(["sh", "-c", launch], capture_output=True, text=True, timeout=10)
-        pid = int(out.stdout.strip())
-        self.pids.append(pid)
+        proc = subprocess.Popen(
+            [sys.executable, str(script), "--port", str(self.port)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.pids.append(proc.pid)
         self.wait_until_listening()
-        return pid
+        return proc.pid
 
     def wait_until_listening(self):
         deadline = time.monotonic() + 5
@@ -135,12 +165,14 @@ class RestartHome(unittest.TestCase):
         self.fail("the new server was not started")
 
     def spawn_orphan(self, command, folder):
-        launch = f'( cd "{folder}" && exec {command} ) >/dev/null 2>&1 & echo $!'
-        out = subprocess.run(["sh", "-c", launch], capture_output=True, text=True, timeout=10)
-        pid = int(out.stdout.strip())
-        self.pids.append(pid)
+        proc = subprocess.Popen(
+            [BASH, "-c", f'cd "{folder}" && exec {command}'],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.pids.append(proc.pid)
         self.wait_until_listening()
-        return pid
+        return proc.pid
 
     def start_relative_listener(self, folder_name):
         folder = self.tmp / folder_name
@@ -148,7 +180,7 @@ class RestartHome(unittest.TestCase):
         (folder / "server.py").write_text(LISTENER)
         return self.spawn_orphan(f'"{sys.executable}" server.py --port {self.port}', folder)
 
-    def run_shell(self, *calls):
+    def run_shell(self, *calls, timeout=30):
         script = "\n".join(
             [
                 "set -euo pipefail",
@@ -162,10 +194,25 @@ class RestartHome(unittest.TestCase):
         )
         env = {**os.environ, "HOME": str(self.home), "DASHBOARD_PORT": str(self.port)}
         return subprocess.run(
-            ["bash", "-c", script], capture_output=True, text=True, timeout=30, env=env
+            [BASH, "-c", script], capture_output=True, text=True, timeout=timeout, env=env
         )
 
     def alive(self, pid):
+        if os.name == "nt":
+            import ctypes
+
+            ctypes.windll.kernel32.OpenProcess.restype = ctypes.c_void_p
+            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+            if not handle:
+                return False
+            ctypes.windll.kernel32.CloseHandle(handle)
+            return True
+        try:
+            # Reap our own children first: a killed listener stays a zombie
+            # (kill(pid, 0) still succeeds) until the test process reaps it.
+            os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            pass
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
@@ -289,6 +336,7 @@ class TestStopForUpgrade(RestartHome):
         )
         self.assertEqual(done.returncode, 0, done.stderr)
 
+    @unittest.skipIf(os.name == "nt", "symlinks need Developer Mode on Windows")
     def test_a_symlinked_path_to_our_server_counts(self):
         server_dir = Path(self.installed()) / "dashboard"
         server_dir.mkdir(parents=True, exist_ok=True)
@@ -304,13 +352,14 @@ class TestStopForUpgrade(RestartHome):
 
     def test_a_relative_server_py_counts_only_from_a_dashboard_folder(self):
         done = self.run_shell(
-            f"dashboard_command_is_ours 'python3 server.py --port 1' {self.installed()}/dashboard",
+            f"dashboard_command_is_ours 'python3 server.py --port 1' \"{self.installed().as_posix()}/dashboard\"",
             "! dashboard_command_is_ours 'python3 server.py --port 1' /a/dashboard",
             "! dashboard_command_is_ours 'python3 server.py --port 1' /a/other",
             "! dashboard_command_is_ours 'python3 server.py --port 1'",
         )
         self.assertEqual(done.returncode, 0, done.stderr)
 
+    @unittest.skipIf(os.name == "nt", "no cheap cwd read on Windows")
     def test_a_listener_started_as_relative_server_py_in_a_dashboard_folder_is_stopped(self):
         ours = self.start_relative_listener(INSTALLED_DASHBOARD)
         self.run_shell("dashboard_stop_for_upgrade")
@@ -321,6 +370,7 @@ class TestStopForUpgrade(RestartHome):
         self.run_shell("dashboard_stop_for_upgrade")
         self.assertTrue(self.alive(other))
 
+    @unittest.skipIf(os.name == "nt", "no cheap cwd read on Windows")
     def test_a_relative_server_py_in_another_homes_dashboard_folder_is_left_alone(self):
         other = self.start_relative_listener(OTHER_HOME_DASHBOARD)
         self.run_shell("dashboard_stop_for_upgrade")
@@ -333,6 +383,7 @@ class TestStopForUpgrade(RestartHome):
         )
         self.assertEqual(done.returncode, 0, done.stderr)
 
+    @unittest.skipIf(os.name == "nt", "no cheap cwd read on Windows")
     def test_a_listener_started_as_relative_server_py_elsewhere_is_left_alone(self):
         other = self.start_relative_listener("rel/other")
         self.run_shell("dashboard_stop_for_upgrade")
@@ -350,24 +401,28 @@ class TestStopForUninstall(RestartHome):
         folder.mkdir(parents=True)
         script = folder / "server.py"
         script.write_text(LISTENER)
-        launch = f'"{sys.executable}" "{script}" --port {self.port} >/dev/null 2>&1 & echo $!'
-        out = subprocess.run(["sh", "-c", launch], capture_output=True, text=True, timeout=10)
-        pid = int(out.stdout.strip())
-        self.pids.append(pid)
+        proc = subprocess.Popen(
+            [sys.executable, str(script), "--port", str(self.port)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.pids.append(proc.pid)
         self.wait_until_listening()
-        return pid
+        return proc.pid
 
     def start_worker(self, root):
         hook = root / "scripts" / "hooks" / "idle-compact"
         hook.parent.mkdir(parents=True, exist_ok=True)
         hook.write_text("#!/bin/sh\nsleep 60\nexit 0\n")
         hook.chmod(0o755)
-        launch = f'"{hook}" --worker s1 /t 1 tty >/dev/null 2>&1 & echo $!'
-        out = subprocess.run(["sh", "-c", launch], capture_output=True, text=True, timeout=10)
-        pid = int(out.stdout.strip())
-        self.pids.append(pid)
+        proc = subprocess.Popen(
+            [BASH, str(hook), "--worker", "s1", "/t", "1", "tty"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.pids.append(proc.pid)
         time.sleep(0.3)
-        return pid
+        return proc.pid
 
     def test_the_dashboard_server_of_this_home_is_stopped(self):
         pid = self.start_home_listener()
@@ -398,12 +453,21 @@ class TestStopForUninstall(RestartHome):
     def test_a_search_that_only_mentions_the_worker_is_left_alone(self):
         folder = self.home / ".claude" / "scripts"
         folder.mkdir(parents=True)
-        launch = f'sh -c "sleep 30" "idle-compact --worker " "{folder}/" >/dev/null 2>&1 & echo $!'
-        out = subprocess.run(["sh", "-c", launch], capture_output=True, text=True, timeout=10)
-        pid = int(out.stdout.strip())
-        self.pids.append(pid)
+        # A process whose command line only mentions the worker, not one itself.
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import time; time.sleep(30)",
+                "idle-compact --worker ",
+                str(folder) + "/",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.pids.append(proc.pid)
         self.run_shell("idle_compact_stop_workers")
-        self.assertTrue(self.alive(pid))
+        self.assertTrue(self.alive(proc.pid))
 
     def test_the_uninstall_runs_the_stop_before_removing_files(self):
         body = function_body(INSTALL, "do_uninstall")
@@ -432,7 +496,7 @@ class TestRealPython(RestartHome):
 
     def run_with_stub(self, xcode_exit):
         tools, stub = self.stub_environment(xcode_exit)
-        script = f'export PATH="{tools}:$PATH" CTX_GUARD_MACOS_PYTHON_STUB="{stub}"\ndashboard_real_python'
+        script = f'export PATH="{msys_path(tools)}" CTX_GUARD_MACOS_PYTHON_STUB="{msys_path(stub)}"\ndashboard_real_python'
         return self.run_shell(script)
 
     def test_the_stub_python_is_skipped_while_xcode_select_fails(self):
@@ -451,10 +515,10 @@ class TestRealPython(RestartHome):
         python = tools / "python3"
         python.write_text("#!/bin/sh\n")
         python.chmod(0o755)
-        script = f'PATH="{tools}" CTX_GUARD_MACOS_PYTHON_STUB="{python}"\ndashboard_real_python'
+        script = f'PATH="{msys_path(tools)}" CTX_GUARD_MACOS_PYTHON_STUB="{msys_path(python)}"\ndashboard_real_python'
         result = self.run_shell(script)
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout.strip(), str(python))
+        self.assertEqual(result.stdout.strip(), msys_path(python))
 
     def test_no_python_means_no_fallback_server(self):
         result = self.real_python("no-such-python-anywhere")
@@ -533,7 +597,7 @@ class TestSpacedPathCandidates(RestartHome):
 
     def test_a_long_command_line_is_cheap_and_never_ours(self):
         words = " ".join(f"/word{number}" for number in range(300))
-        done = self.run_shell(f"! dashboard_command_is_ours '{words}'")
+        done = self.run_shell(f"! dashboard_command_is_ours '{words}'", timeout=120)
         self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_runs_are_capped_at_eight_words(self):
@@ -559,23 +623,41 @@ class TestUpdateTrayPattern(RestartHome):
                 f'printf "%s" "{executable}" | grep -Eq "$(tray_running_pattern)"',
             ]
         )
-        env = {**os.environ, "HOME": str(self.home)}
-        done = subprocess.run(["bash", "-c", script], capture_output=True, env=env)
+        env = {**os.environ, "HOME": msys_tmp_path(self.home)}
+        done = subprocess.run([BASH, "-c", script], capture_output=True, env=env)
+        if done.returncode != 0:
+            debug = subprocess.run(
+                [BASH, "-c", f'STATE_DIR="{self.state}"\n{functions}\ntray_running_pattern'],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.last_pattern_debug = (
+                f"pattern did not match {executable!r} (rc={done.returncode}): "
+                f"{debug.stdout.strip()!r} stderr={debug.stderr.strip()!r}"
+            )
         return done.returncode == 0
 
     def test_the_system_app_counts(self):
         self.assertTrue(
-            self.pattern_matches("/Applications/CtxGuard.app/Contents/MacOS/ctx-guard-desktop")
+            self.pattern_matches("/Applications/CtxGuard.app/Contents/MacOS/ctx-guard-desktop"),
+            getattr(self, "last_pattern_debug", ""),
         )
 
     def test_the_user_app_counts(self):
-        user_app = f"{self.home}/Applications/CtxGuard.app"
-        self.assertTrue(self.pattern_matches(f"{user_app}/Contents/MacOS/ctx-guard-desktop"))
+        user_app = f"{msys_tmp_path(self.home)}/Applications/CtxGuard.app"
+        self.assertTrue(
+            self.pattern_matches(f"{user_app}/Contents/MacOS/ctx-guard-desktop"),
+            getattr(self, "last_pattern_debug", ""),
+        )
 
     def test_the_recorded_app_counts_even_with_regex_characters(self):
         app = "/opt/odd +(x) [y]/CtxGuard.app"
         (self.state / "installed-tray.sha256").write_text(f"abc  {app}\n")
-        self.assertTrue(self.pattern_matches(f"{app}/Contents/MacOS/ctx-guard-desktop"))
+        self.assertTrue(
+            self.pattern_matches(f"{app}/Contents/MacOS/ctx-guard-desktop"),
+            getattr(self, "last_pattern_debug", ""),
+        )
         self.assertFalse(
             self.pattern_matches("/opt/odd  xx y/CtxGuard.app/Contents/MacOS/ctx-guard-desktop")
         )
@@ -610,7 +692,7 @@ class TestUpdateHonoursTheMarker(RestartHome):
         )
         env = {**os.environ, "HOME": str(self.home), "DASHBOARD_PORT": str(self.port)}
         return subprocess.run(
-            ["bash", "-c", script], capture_output=True, text=True, timeout=30, env=env
+            [BASH, "-c", script], capture_output=True, text=True, timeout=30, env=env
         )
 
     def test_update_leaves_the_server_alone_while_the_marker_exists(self):

@@ -85,9 +85,16 @@ def shell_path(path):
 
 
 def filter_launch(spill, marker):
-    if os.path.isfile(FILTER_BIN) and os.access(FILTER_BIN, os.X_OK):
+    if os.path.isfile(FILTER_BIN) and is_executable(FILTER_BIN):
         return f"{shlex.quote(shell_path(FILTER_BIN))} {spill} {marker}"
     return f"{shlex.quote(shell_path(sys.executable))} -I {shlex.quote(shell_path(FILTER))} {spill} {marker}"
+
+
+def is_executable(path):
+    """Windows has no exec bit, so a file counts as executable by extension there."""
+    if os.name == "nt":
+        return os.path.splitext(path)[1].lower() in (".exe", ".bat", ".cmd")
+    return os.access(path, os.X_OK)
 
 
 def char_start_function(spill):

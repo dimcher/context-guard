@@ -10,6 +10,16 @@
 
 PREBUILT_SUMS="SHA256SUMS"
 
+# Windows paths in C:\ or C:/ form read as remote hosts to tar, so
+# convert them to the /c/... form MSYS tools expect.
+prebuilt_path() {
+    if command -v cygpath >/dev/null 2>&1; then
+        cygpath -u "$1" 2>/dev/null || printf '%s' "$1"
+    else
+        printf '%s' "$1"
+    fi
+}
+
 prebuilt_json_tokens() {
     grep -oE '"([^"\\]|\\.)*"|[][{},:]|-?[0-9][0-9.eE+-]*|true|false|null' "$1" || true
 }
@@ -70,14 +80,14 @@ prebuilt_allowed() {
 
 prebuilt_only_regular_files() {
     local listing
-    listing=$(tar -tvzf "$1" 2>/dev/null) || return 1
+    listing=$(tar -tvzf "$(prebuilt_path "$1")" 2>/dev/null) || return 1
     [ -n "$listing" ] && ! printf '%s\n' "$listing" | grep -qv '^-'
 }
 
 prebuilt_names_allowed() {
     local archive="$1" names name
     shift
-    names=$(tar -tzf "$archive" 2>/dev/null) || return 1
+    names=$(tar -tzf "$(prebuilt_path "$archive")" 2>/dev/null) || return 1
     [ -z "$(printf '%s\n' "$names" | sort | uniq -d)" ] || return 1
     printf '%s\n' "$names" | grep -qxF "$PREBUILT_SUMS" || return 1
     while IFS= read -r name; do
@@ -118,7 +128,7 @@ prebuilt_unpack_checked() {
     local archive="$1" staging="$2"
     shift 2
     prebuilt_only_regular_files "$archive" && prebuilt_names_allowed "$archive" "$@" \
-        && tar -xzf "$archive" -C "$staging" 2>/dev/null && prebuilt_sums_match "$staging"
+        && tar -xzf "$(prebuilt_path "$archive")" -C "$staging" 2>/dev/null && prebuilt_sums_match "$staging"
 }
 
 prebuilt_write_payloads() {

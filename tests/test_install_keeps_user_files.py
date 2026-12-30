@@ -3,6 +3,7 @@ user's own session-snapshot hook (wired as a Stop hook) and a SKILL.md from an o
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,12 @@ import unittest
 from pathlib import Path
 
 from test_install_without_python import FAKE_GIT, copy_checkout, git
+
+BASH = (
+    "C:/Program Files/Git/bin/bash.exe"
+    if os.name == "nt"
+    else (shutil.which("bash") or "/bin/bash")
+)
 
 OLD_SKILL = "---\nname: ctxGuard\n---\nAn older release of the skill.\n/cg was here\n"
 USERS_HOOK = "#!/bin/sh\necho my own snapshot\n"
@@ -30,6 +37,8 @@ def fake_tools(directory):
     write_tool(directory, "curl", FAILING_TOOL)
     write_tool(directory, "gh", FAILING_TOOL)
     write_tool(directory, "launchctl", QUIET_TOOL)
+    # The WindowsApps python3 stub fails `python3 -c ''`, so delegate to the real interpreter.
+    write_tool(directory, "python3", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
 
 
 def commit_old_skill_first(clone):
@@ -80,7 +89,8 @@ class FullRun(unittest.TestCase):
         return {
             **kept,
             "HOME": str(cls.home),
-            "PATH": f"{cls.tools}:{os.environ['PATH']}",
+            "USERPROFILE": str(cls.home),
+            "PATH": f"{cls.tools}:{os.environ['PATH'].replace(chr(59), chr(58))}",
             "SHELL": "/bin/bash",
             "TMPDIR": str(cls.root),
             "FAKE_CLONE_SOURCE": str(cls.clone),
@@ -94,8 +104,25 @@ class FullRun(unittest.TestCase):
 
     @classmethod
     def run_script(cls, script, *args):
+        # Git Bash always puts /mingw64/bin first, so a PATH shim loses to the real git.
+        # Define git as a shell function instead, which shadows any PATH entry.
+        shim = (
+            FAKE_GIT.split("\n", 1)[1]
+            .rstrip()
+            .replace("exec ", "command ")
+            .replace("{real}", shutil.which("git"))
+        )
+        shim = shim.replace("ls-remote) exit 0 ;;", "ls-remote) return 0 ;;")
+        shim = shim.replace(
+            'command cp -R "$FAKE_CLONE_SOURCE" "$last" ;;',
+            'command cp -R "$FAKE_CLONE_SOURCE" "$last"; return 0 ;;',
+        )
+        wrapper = (
+            f"git() {{\n{shim}\n}}\nexport -f git\n"
+            f"{shlex.quote(BASH)} {shlex.quote(str(cls.clone / script))} {' '.join(shlex.quote(a) for a in args)}"
+        )
         result = subprocess.run(
-            ["bash", str(cls.clone / script), *args],
+            [BASH, "-c", wrapper],
             capture_output=True,
             text=True,
             env=cls.env(),

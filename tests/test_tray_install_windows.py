@@ -8,6 +8,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+BASH = (
+    "C:/Program Files/Git/bin/bash.exe"
+    if os.name == "nt"
+    else (shutil.which("bash") or "/bin/bash")
+)
+
 ROOT = Path(__file__).resolve().parent.parent
 INSTALL = (ROOT / "install.sh").read_text()
 PROGRAM = b"MZ\x90\x00 pretend windows program"
@@ -89,7 +95,9 @@ class WindowsTrayInstall(unittest.TestCase):
             "PIDFILE": str(self.tmp / "pids.txt"),
             **(extra_env or {}),
         }
-        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
+        script_file = self.tmp / "wtray-script.sh"
+        script_file.write_text(script)
+        result = subprocess.run([BASH, str(script_file)], capture_output=True, text=True, env=env)
         return result.returncode, result.stdout + result.stderr
 
     def make_program(self, name="CtxGuard.exe", payload=PROGRAM):
@@ -119,7 +127,7 @@ class WindowsTrayInstall(unittest.TestCase):
         self.install_ours()
         self.assertEqual(self.exe.read_bytes(), PROGRAM)
         sha, path = self.manifest.read_text().rstrip("\n").split("  ", 1)
-        self.assertEqual(path, str(self.exe))
+        self.assertEqual(path, self.exe.as_posix())
         self.assertEqual(len(sha), 64)
 
     def test_place_replaces_a_program_this_installer_put_there(self):
@@ -305,7 +313,7 @@ class PackerScript(unittest.TestCase):
         out = tmp / "dist"
         out.mkdir()
         result = subprocess.run(
-            ["bash", str(ROOT / "scripts" / "package-tray-windows.sh"), str(exe), str(out)],
+            [BASH, str(ROOT / "scripts" / "package-tray-windows.sh"), str(exe), str(out)],
             capture_output=True,
             text=True,
         )

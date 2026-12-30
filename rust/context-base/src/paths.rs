@@ -211,7 +211,12 @@ pub fn transcript_paths(projects: &OsStr, days: &BigInt) -> Result<Vec<PathBuf>,
     let cutoff = cutoff(days)?;
     let mut dated = Vec::new();
     for found in glob_transcripts(&bytes_of(projects)) {
-        if contains(&found, SUBAGENTS) {
+        // Windows paths use backslashes, so normalize before the subagents check.
+        let normalized: Vec<u8> = found
+            .iter()
+            .map(|&b| if b == b'\\' { b'/' } else { b })
+            .collect();
+        if contains(&normalized, SUBAGENTS) {
             continue;
         }
         let path = path_of(found);

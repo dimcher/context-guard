@@ -1,10 +1,18 @@
 """install.sh on Windows: the ctx-guard.cmd wrapper and the user PATH entry for CMD and PowerShell."""
 
+import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+
+BASH = (
+    "C:/Program Files/Git/bin/bash.exe"
+    if os.name == "nt"
+    else (shutil.which("bash") or "/bin/bash")
+)
 
 ROOT = Path(__file__).parent.parent
 INSTALL_SH = ROOT / "install.sh"
@@ -59,7 +67,7 @@ class WindowsCmdPathTest(unittest.TestCase):
             ]
         )
         return subprocess.run(
-            ["bash", "-c", script], capture_output=True, text=True, check=True
+            [BASH, "-c", script], capture_output=True, text=True, check=True
         ).stdout
 
     def path_calls(self):

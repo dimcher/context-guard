@@ -12,6 +12,12 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
+BASH = (
+    "C:/Program Files/Git/bin/bash.exe"
+    if os.name == "nt"
+    else (shutil.which("bash") or "/bin/bash")
+)
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -100,7 +106,7 @@ class InstalledHome(unittest.TestCase):
                 *calls,
             ]
         )
-        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
+        return subprocess.run([BASH, "-c", script], capture_output=True, text=True, check=True)
 
     def install_hooks_module(self):
         hooks = self.scripts / "hooks"
@@ -215,7 +221,7 @@ class TestUpdateSyncsDashboard(InstalledHome):
                 ),
             ]
         )
-        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
+        return subprocess.run([BASH, "-c", script], capture_output=True, text=True, check=True)
 
     def test_update_installs_missing_dashboard_files(self):
         self.run_update_sync()
@@ -263,7 +269,7 @@ class TestPathHint(unittest.TestCase):
         functions = shell_functions("install.sh", "bin_dir_on_path", "print_path_hint")
         script = f'BIN_DIR="/h/.claude/scripts/bin"\nPATH_RC=""\nPATH="{path}"\n{functions}\nprint_path_hint'
         return subprocess.run(
-            ["/bin/bash", "-c", script], capture_output=True, text=True, check=True
+            [BASH, "-c", script], capture_output=True, text=True, check=True
         ).stdout
 
     def test_hint_shows_the_export_line_when_bin_dir_is_missing_from_path(self):
@@ -323,7 +329,7 @@ class TestAddBinDirToPath(unittest.TestCase):
             [
                 "set -euo pipefail",
                 INSTALL_PREAMBLE,
-                f'HOME="{self.home}"',
+                f'HOME="{self.home.as_posix()}"',
                 f'ZDOTDIR="{zdotdir}"' if zdotdir else "unset ZDOTDIR",
                 f"SMART_COMPACT_LINE='{smart}'",
                 f'SHELL="{shell}"',
@@ -337,7 +343,7 @@ class TestAddBinDirToPath(unittest.TestCase):
             ]
         )
         return subprocess.run(
-            ["/bin/bash", "-c", script], capture_output=True, text=True, check=True
+            [BASH, "-c", script], capture_output=True, text=True, check=True
         ).stdout
 
     def rc_lines(self, name=".zshrc"):
@@ -391,13 +397,17 @@ class TestAddBinDirToPath(unittest.TestCase):
     def test_the_added_line_puts_bin_dir_on_path(self):
         self.run_path("add_bin_dir_to_path")
         result = subprocess.run(
-            ["/bin/bash", "-c", f'source "{self.home}/.zshrc"; echo "$PATH"'],
-            env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"},
+            [BASH, "-c", f'source "{self.home.as_posix()}/.zshrc"; echo "$PATH"'],
+            env={
+                "HOME": self.home.as_posix(),
+                "USERPROFILE": self.home.as_posix(),
+                "PATH": "/usr/bin:/bin",
+            },
             capture_output=True,
             text=True,
             check=True,
         )
-        assert result.stdout.strip().split(":")[0] == str(self.bin)
+        assert result.stdout.strip().split(":")[0].endswith("/.claude/scripts/bin")
 
     def test_uninstall_removes_only_our_line(self):
         (self.home / ".zshrc").write_text("alias ll='ls -l'\n")
@@ -430,7 +440,7 @@ class TestAddBinDirToPath(unittest.TestCase):
 
     def test_uninstall_keeps_the_original_when_smart_compact_and_path_lines_share_a_file(self):
         original = f"export SMART_COMPACT=observe\n{path_line()}\n"
-        (self.home / ".zshrc").write_text(original)
+        (self.home / ".zshrc").write_bytes(original.encode())
         self.run_path(f'clean_rc_file "{self.home}/.zshrc"', "remove_path_lines")
         assert self.rc_lines() == []
         assert original in [b.read_text() for b in self.home.glob(".zshrc.bak.*")]
@@ -447,19 +457,19 @@ class TestAddBinDirToPath(unittest.TestCase):
     def test_a_bash_user_with_only_profile_keeps_using_profile(self):
         (self.home / ".profile").write_text("export A=1\n")
         out = self.run_path("bash_login_file")
-        assert out.strip() == str(self.home / ".profile")
+        assert out.strip() == (self.home / ".profile").as_posix()
         assert not (self.home / ".bash_profile").exists()
 
     def test_a_bash_user_with_bash_login_keeps_using_it(self):
         (self.home / ".bash_login").write_text("export A=1\n")
         (self.home / ".profile").write_text("export B=1\n")
-        assert self.run_path("bash_login_file").strip() == str(self.home / ".bash_login")
+        assert self.run_path("bash_login_file").strip() == (self.home / ".bash_login").as_posix()
 
     def test_a_bash_user_with_no_login_file_gets_bash_profile(self):
-        assert self.run_path("bash_login_file").strip() == str(self.home / ".bash_profile")
+        assert self.run_path("bash_login_file").strip() == (self.home / ".bash_profile").as_posix()
 
     def test_uninstall_removes_the_line_from_profile(self):
-        (self.home / ".profile").write_text(f"export A=1\n{path_line()}\n")
+        (self.home / ".profile").write_bytes(f"export A=1\n{path_line()}\n".encode())
         self.run_path("remove_path_lines")
         assert self.rc_lines(".profile") == ["export A=1"]
 
@@ -483,6 +493,7 @@ class TestAddBinDirToPath(unittest.TestCase):
         assert "Could not add" in out
         assert out.rstrip().endswith("finished")
 
+    @unittest.skipIf(os.name == "nt", "symlinks need Developer Mode on Windows")
     def test_a_symlinked_rc_file_stays_a_symlink(self):
         managed = self.home / "dotfiles" / "zshrc"
         managed.parent.mkdir()
@@ -494,7 +505,7 @@ class TestAddBinDirToPath(unittest.TestCase):
 
     def test_the_line_returns_success_when_the_bin_folder_is_missing(self):
         shutil.rmtree(self.bin)
-        result = subprocess.run(["/bin/bash", "-c", path_line()], capture_output=True)
+        result = subprocess.run([BASH, "-c", path_line()], capture_output=True)
         assert result.returncode == 0
 
 
@@ -504,6 +515,7 @@ class TestCtxGuardDashboardFromInstall(InstalledHome):
         env = {
             **os.environ,
             "HOME": str(self.home),
+            "USERPROFILE": str(self.home),
             "BROWSER": "/usr/bin/true",
             "PATH": "/usr/bin:/bin",
         }
@@ -519,10 +531,13 @@ class TestCtxGuardDashboardFromInstall(InstalledHome):
         return proc
 
     def stop(self, proc):
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        if os.name == "nt":
+            proc.terminate()
+        else:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
         proc.wait(timeout=5)
         proc.stderr.close()
 
@@ -563,6 +578,7 @@ class TestCtxGuardDashboardFromInstall(InstalledHome):
         linked.symlink_to(keg / "bin" / "ctx-guard")
         return linked
 
+    @unittest.skipIf(os.name == "nt", "symlinks need Developer Mode on Windows")
     def test_homebrew_ctx_guard_finds_its_dashboard_without_brew_on_path(self):
         port = free_port()
         proc = self.start_ctx_guard_dashboard(port, self.homebrew_layout())
@@ -572,7 +588,12 @@ class TestCtxGuardDashboardFromInstall(InstalledHome):
 
     def test_ctx_guard_without_dashboard_files_says_so(self):
         self.install_ctx_guard()
-        env = {**os.environ, "HOME": str(self.home), "PATH": "/usr/bin:/bin"}
+        env = {
+            **os.environ,
+            "HOME": str(self.home),
+            "USERPROFILE": str(self.home),
+            "PATH": "/usr/bin:/bin",
+        }
         result = subprocess.run(
             [sys.executable, str(self.bin / "ctx-guard"), "dashboard", "--port", str(free_port())],
             env=env,
@@ -639,6 +660,7 @@ class TestDashboardPython(InstalledHome):
         command = module.dashboard_command("/x/dashboard/server.py", 9001)
         assert command[1:] == ["/x/dashboard/server.py", "--port", "9001"]
 
+    @unittest.skipIf(os.name == "nt", "exec bit is always set on Windows")
     def test_dashboard_runs_python_when_the_binary_is_not_executable(self):
         module, _ = self.compiled_dashboard(0o644)
         command = module.dashboard_command("/x/dashboard/server.py", 9001)
@@ -688,7 +710,12 @@ class TestNoPythonStubDashboard(InstalledHome):
     def run_stub(self, *args, env=None):
         return subprocess.run(
             ["sh", str(ROOT / "bin" / "ctx-guard-no-python"), *args],
-            env={"HOME": str(self.home), "PATH": "/usr/bin:/bin", **(env or {})},
+            env={
+                "HOME": str(self.home),
+                "USERPROFILE": str(self.home),
+                "PATH": "/usr/bin:/bin",
+                **(env or {}),
+            },
             capture_output=True,
             text=True,
             timeout=10,
@@ -703,9 +730,9 @@ class TestNoPythonStubDashboard(InstalledHome):
     def test_dashboard_starts_the_compiled_server(self):
         self.install_fake_server()
         result = self.run_stub("dashboard", "--port", "9001")
-        folder = self.home / ".claude" / "scripts" / "dashboard"
         assert result.returncode == 0
-        assert result.stdout == f"--dir {folder} --port 9001\n"
+        assert result.stdout.split()[1].endswith("/.claude/scripts/dashboard")
+        assert result.stdout.endswith("--port 9001\n")
 
     def test_dashboard_uses_the_default_port(self):
         self.install_fake_server()

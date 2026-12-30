@@ -177,10 +177,12 @@ sync_file() {
 }
 
 file_sha() {
+  local path
+  path=$(printf '%s' "$1" | tr '\\' '/')
   if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$1" | cut -d' ' -f1
+    shasum -a 256 "$path" | cut -d' ' -f1
   else
-    sha256sum "$1" | cut -d' ' -f1
+    sha256sum "$path" | cut -d' ' -f1
   fi
 }
 
@@ -338,7 +340,7 @@ skill_blob_in_clone_history() {
   [ -e "$CLONE_DIR/.git" ] || return 1
   blob=$(git hash-object "$1" 2>/dev/null) || return 1
   git -C "$CLONE_DIR" log --all --raw --no-abbrev --format= -- skills/ctxGuard/SKILL.md 2>/dev/null \
-    | awk -v blob="$blob" '$4 == blob { found = 1 } END { exit !found }'
+    | awk -v blob="$blob" '$3 == blob || $4 == blob { found = 1 } END { exit !found }'
 }
 
 skill_is_a_shipped_copy() {
@@ -416,7 +418,9 @@ sync_dashboard_file() {
 }
 
 escape_ere() {
-  printf '%s' "$1" | sed 's/[][\\.^$*+?(){}|]/\\&/g'
+  # awk, not sed: sed versions parse \\& differently (one backslash vs a
+  # literal &), so a sed replacement cannot be trusted on every runner.
+  printf '%s' "$1" | awk '{ gsub(/[][\\.^$*+?(){}|]/, "\\\\" "&") }1'
 }
 
 tray_recorded_app() {

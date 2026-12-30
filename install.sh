@@ -391,10 +391,12 @@ resolve_python() {
 }
 
 file_sha() {
+    local path
+    path=$(printf '%s' "$1" | tr '\\' '/')
     if command -v shasum >/dev/null 2>&1; then
-        shasum -a 256 "$1" | cut -d' ' -f1
+        shasum -a 256 "$path" | cut -d' ' -f1
     else
-        sha256sum "$1" | cut -d' ' -f1
+        sha256sum "$path" | cut -d' ' -f1
     fi
 }
 
@@ -922,7 +924,7 @@ skill_blob_in_clone_history() {
     [ -e "$CLONE_DIR/.git" ] || return 1
     blob=$(git hash-object "$1" 2>/dev/null) || return 1
     git -C "$CLONE_DIR" log --all --raw --no-abbrev --format= -- skills/ctxGuard/SKILL.md 2>/dev/null \
-        | awk -v blob="$blob" '$4 == blob { found = 1 } END { exit !found }'
+        | awk -v blob="$blob" '$3 == blob || $4 == blob { found = 1 } END { exit !found }'
 }
 
 skill_matches_shipped_version() {
@@ -1436,7 +1438,7 @@ TRAY_BINARY="Contents/MacOS/ctx-guard-desktop"
 TRAY_ASSET="ctx-guard-tray-macos.zip"
 TRAY_REPO="dimcher/context-guard"
 TRAY_MANIFEST="$STATE_DIR/installed-tray.sha256"
-TRAY_LOG="$HOME/Library/Logs/ctx-guard-tray.log"
+TRAY_LOG="${HOME//\\/\/}/Library/Logs/ctx-guard-tray.log"
 TRAY_SYSTEM_APPS="/Applications"
 TRAY_USER_APPS="$HOME/Applications"
 TRAY_SOURCE_APP=""
@@ -1458,11 +1460,11 @@ tray_recorded_sha() {
 }
 
 tray_recorded_path() {
-    [ -f "$TRAY_MANIFEST" ] && head -n 1 "$TRAY_MANIFEST" | sed 's/^[^ ]*  //'
+    [ -f "$TRAY_MANIFEST" ] && head -n 1 "$TRAY_MANIFEST" | sed 's/^[^ ]*  //' | tr '\\' '/'
 }
 
 tray_is_ours() {
-    local app="$1" sha
+    local app=${1//\\/\/} sha
     [ -f "$app/$TRAY_BINARY" ] && [ ! -L "$app" ] || return 1
     sha=$(tray_recorded_sha) || return 1
     [ "$(tray_recorded_path)" = "$app" ] && [ -n "$sha" ] && [ "$sha" = "$(tray_app_sha "$app")" ]
@@ -1591,8 +1593,9 @@ tray_is_unrecorded_ours() {
     [ "$(tray_bundle_id "$app")" = "$TRAY_BUNDLE_ID" ]
 }
 tray_path_is_under_home() {
-    case "$1" in
-        "$HOME"/*) return 0 ;;
+    local path=${1//\\/\/} home=${HOME//\\/\/}
+    case "$path" in
+        "$home"/*) return 0 ;;
     esac
     return 1
 }
@@ -1642,8 +1645,8 @@ tray_stage_copy() {
 }
 
 tray_place() {
-    local src="$1" dest="$2/$TRAY_APP_NAME" staged="$2/.$TRAY_APP_NAME.new"
-    mkdir -p "$2" || return 1
+    local src="$1" dir=${2//\\/\/} dest staged
+    dest="$dir/$TRAY_APP_NAME"; staged="$dir/.$TRAY_APP_NAME.new"
     tray_stage_copy "$src" "$staged" || return 1
     tray_clear_dest "$dest" || { rm -rf -- "${staged:?}"; return 1; }
     mv "$staged" "$dest" || return 1
@@ -1818,7 +1821,7 @@ wtray_install_dir() {
 }
 
 wtray_is_ours() {
-    local exe="$1" sha
+    local exe=${1//\\/\/} sha
     [ -f "$exe" ] && [ ! -L "$exe" ] || return 1
     sha=$(tray_recorded_sha) || return 1
     [ "$(tray_recorded_path)" = "$exe" ] && [ -n "$sha" ] && [ "$sha" = "$(file_sha "$exe")" ]
@@ -1911,8 +1914,8 @@ wtray_restore_old() {
 }
 
 wtray_place() {
-    local src="$1" dir="$2" dest="$2/$WTRAY_EXE_NAME"
-    local staged="$2/.$WTRAY_EXE_NAME.new" backup="$2/.$WTRAY_EXE_NAME.old"
+    local src="$1" dir=${2//\\/\/} dest staged backup
+    dest="$dir/$WTRAY_EXE_NAME"; staged="$dir/.$WTRAY_EXE_NAME.new"; backup="$dir/.$WTRAY_EXE_NAME.old"
     mkdir -p "$dir" || return 1
     rm -f -- "$staged" "$backup"
     cp "$src" "$staged" || { rm -f -- "$staged"; return 1; }
@@ -1946,7 +1949,7 @@ wtray_autostart_value() {
 wtray_autostart_is_ours() {
     local value
     value=$(wtray_autostart_value)
-    [ -n "$value" ] && [ "$(wtray_lower "$value")" = "$(wtray_lower "$(wtray_run_data "$1")")" ]
+    [ -n "$value" ] && [ "$(wtray_lower "${value//\\/\/}")" = "$(wtray_lower "$(wtray_run_data "$1" | tr '\\' '/')")" ]
 }
 
 wtray_autostart_remove() {

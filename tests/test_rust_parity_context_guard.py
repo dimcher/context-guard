@@ -1,6 +1,7 @@
 """The Rust context-guard must match the Python hook on exit code, stdout and every state file."""
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -23,6 +24,12 @@ from rust_parity import (
     run_pair,
     skip_on_windows,
     skip_without,
+)
+
+BASH = (
+    "C:/Program Files/Git/bin/bash.exe"
+    if os.name == "nt"
+    else (shutil.which("bash") or "/bin/bash")
 )
 
 if not ON_WINDOWS:
@@ -545,7 +552,7 @@ class TestWrappedCommandsRun(unittest.TestCase):
         output = home / "output.txt"
         with open(output, "w") as handle:
             code = subprocess.run(
-                ["bash", "-c", wrapped_command],
+                [BASH, "-c", wrapped_command],
                 stdout=handle,
                 stderr=subprocess.STDOUT,
                 env=base_env(home),

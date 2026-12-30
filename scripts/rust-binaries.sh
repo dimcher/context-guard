@@ -47,6 +47,12 @@ RUST_EXE=""
 if rust_on_windows && [ -n "${USERPROFILE:-}" ]; then
     export RUSTUP_HOME="${RUSTUP_HOME:-$USERPROFILE/.rustup}"
     export CARGO_HOME="${CARGO_HOME:-$USERPROFILE/.cargo}"
+    # A login shell rebuilds PATH from the registry, so the cargo shim is
+    # not on it even when the toolchain is installed.
+    case ":$PATH:" in
+        *":$CARGO_HOME/bin:"*) ;;
+        *) export PATH="$CARGO_HOME/bin:$PATH" ;;
+    esac
 fi
 
 rust_file() {

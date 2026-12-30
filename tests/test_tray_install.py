@@ -9,6 +9,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+BASH = (
+    "C:/Program Files/Git/bin/bash.exe"
+    if os.name == "nt"
+    else (shutil.which("bash") or "/bin/bash")
+)
+
 ROOT = Path(__file__).resolve().parent.parent
 INSTALL = (ROOT / "install.sh").read_text()
 LABEL = "com.ctxguard.tray"
@@ -102,7 +108,9 @@ class TrayHome(unittest.TestCase):
             ]
         )
         env = {**os.environ, "CALLS": str(self.calls), **(extra_env or {})}
-        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
+        script_file = self.home / "tray-script.sh"
+        script_file.write_text(script)
+        result = subprocess.run([BASH, str(script_file)], capture_output=True, text=True, env=env)
         return result.returncode, result.stdout + result.stderr
 
     def installed(self):
@@ -120,7 +128,7 @@ class TestOwnership(TrayHome):
         app = self.install_ours()
         code, _ = self.run_tray(f'tray_is_ours "{app}"')
         self.assertEqual(code, 0)
-        self.assertIn(str(app), self.manifest.read_text())
+        self.assertIn(app.as_posix(), self.manifest.read_text())
 
     def test_an_edited_app_is_no_longer_ours(self):
         app = self.install_ours()
@@ -309,26 +317,28 @@ class TestInstallDir(TrayHome):
         self.assertEqual((code, out.strip()), (0, str(self.system_apps)))
 
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root can write anywhere")
+    @unittest.skipIf(os.name == "nt", "chmod does not restrict writes on Windows")
     def test_a_read_only_system_folder_falls_back_to_the_user_folder(self):
         self.system_apps.chmod(0o555)
         self.addCleanup(self.system_apps.chmod, 0o755)
         code, out = self.run_tray("tray_pick_install_dir")
-        self.assertEqual((code, out.strip()), (0, str(self.user_apps)))
+        self.assertEqual((code, out.strip()), (0, self.user_apps.as_posix()))
 
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root can write anywhere")
+    @unittest.skipIf(os.name == "nt", "chmod does not restrict writes on Windows")
     def test_a_recorded_folder_that_is_no_longer_writable_is_not_reused(self):
         self.install_ours()
         self.system_apps.chmod(0o555)
         self.addCleanup(self.system_apps.chmod, 0o755)
         code, out = self.run_tray("tray_pick_install_dir")
-        self.assertEqual((code, out.strip()), (0, str(self.user_apps)))
+        self.assertEqual((code, out.strip()), (0, self.user_apps.as_posix()))
 
     def test_an_upgrade_stays_where_the_app_was_installed(self):
         self.user_apps.mkdir()
         source = make_app(self.build)
         self.run_tray(f'tray_place "{source}" "{self.user_apps}"')
         code, out = self.run_tray("tray_pick_install_dir")
-        self.assertEqual((code, out.strip()), (0, str(self.user_apps)))
+        self.assertEqual((code, out.strip()), (0, self.user_apps.as_posix()))
 
 
 class TestLaunchAgent(TrayHome):
@@ -338,7 +348,7 @@ class TestLaunchAgent(TrayHome):
         self.assertEqual(code, 0, out)
         text = self.plist.read_text()
         self.assertIn(f"<string>{app}/Contents/MacOS/ctx-guard-desktop</string>", text)
-        self.assertIn(str(self.home / "Library" / "Logs" / "ctx-guard-tray.log"), text)
+        self.assertIn((self.home / "Library" / "Logs" / "ctx-guard-tray.log").as_posix(), text)
         self.assertNotIn("/tmp/", text.replace(str(self.home), ""))
 
     def test_paths_with_sed_and_xml_characters_are_written_literally(self):
@@ -492,7 +502,7 @@ class TestHandOver(unittest.TestCase):
         base = {k: v for k, v in os.environ.items() if k != "CTX_GUARD_REEXEC"}
         full_env = {**base, "CTX_GUARD_CLONE_DIR": str(self.clone), **(env or {})}
         result = subprocess.run(
-            ["bash", "-c", script],
+            [BASH, "-c", script],
             capture_output=True,
             text=True,
             env=full_env,
@@ -520,7 +530,7 @@ class TestHandOver(unittest.TestCase):
         script = shell_functions("script_is_piped") + "\nscript_is_piped"
         target = self.work / "probe.sh"
         target.write_text(script)
-        result = subprocess.run(["bash", str(target)], input="", text=True)
+        result = subprocess.run([BASH, str(target)], input="", text=True)
         self.assertNotEqual(result.returncode, 0)
 
     def test_a_clone_dir_given_by_the_user_is_never_deleted(self):
@@ -539,7 +549,7 @@ class TestHandOver(unittest.TestCase):
             ]
         )
         env = {k: v for k, v in os.environ.items() if not k.startswith("CTX_GUARD_CLONE")}
-        result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+        result = subprocess.run([BASH, "-c", script], env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(keep.exists())
 

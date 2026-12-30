@@ -78,6 +78,7 @@ All notable changes to context-guard are documented here.
 - ctxwarn's cache-drop and slow-response warnings. They read a signal file that only the smart score wrote, so they could not fire. The growth, size and compaction warnings stay. `CTXWARN_SMART_THRESHOLD` is gone.
 
 ### Fixes
+- Windows: the test suite passes under Git Bash. `HOME` and `USERPROFILE` are both set, the `py` launcher is tried when `python3` is only the WindowsApps stub, and the dashboard restart helpers read process lists through PowerShell with UTF-8 output. The Python and Rust hooks treat backslash paths the same as forward slashes when spotting subagent transcripts, and the recall scan matches the spill folder either way.
 - idle-compact: `/clear` or `/resume` during the wait no longer gets `/compact` typed into the new session; the worker logs `session-gone`. A draft of several lines is no longer taken for an empty prompt.
 - recall: secrets inside escaped JSON, `Authorization: token`, tokens in web addresses, and npm, Stripe, Google, GitLab, SendGrid and Slack app keys are replaced too. Token counts and the shell's `PWD=/path` stay. Very long lines no longer make redaction slow. An older index is dropped and built again.
 - context-guard: a wrapped command that uses `set -u` works, output is shown while a background process still runs (at most about 5KB, with the file where later output goes), and output is no longer lost when the spill folder cannot be written.

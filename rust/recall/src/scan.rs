@@ -368,7 +368,20 @@ pub fn segment_texts(path: &Path, start: i64, end: i64, deadline: Instant) -> Re
 }
 
 fn spill_pattern() -> Regex {
-    let dir = regex::escape(&spill_dir_text());
+    // The dir may mix separators on Windows (home keeps the `/` after it),
+    // so match each separator as either / or \.
+    let raw = spill_dir_text();
+    let parts: Vec<&str> = raw.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
+    let dir = parts
+        .iter()
+        .map(|p| regex::escape(p))
+        .collect::<Vec<_>>()
+        .join(r"[\\/]");
+    let dir = if raw.starts_with('/') || raw.starts_with('\\') {
+        format!(r"[\\/]{dir}")
+    } else {
+        dir
+    };
     Regex::new(&format!(
         r"{dir}[\\/][\p{{L}}\p{{N}}_.\-]*[\p{{L}}\p{{N}}_]"
     ))

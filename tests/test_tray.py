@@ -188,6 +188,7 @@ class TestWindowsTray(unittest.TestCase):
 
 
 @patch.object(_cli.sys, "platform", "darwin")
+@unittest.skipIf(os.name == "nt", "macOS LaunchAgent tray")
 class TestTrayStatus(unittest.TestCase):
     """Tests for 'ctx-guard tray status'."""
 
@@ -249,6 +250,7 @@ class TestTrayStatus(unittest.TestCase):
 
 
 @patch.object(_cli.sys, "platform", "darwin")
+@unittest.skipIf(os.name == "nt", "macOS LaunchAgent tray")
 class TestTrayStart(unittest.TestCase):
     """Tests for 'ctx-guard tray start'."""
 
@@ -297,6 +299,7 @@ def own_tray_pattern():
 
 @patch.object(_cli.sys, "platform", "darwin")
 @patch.object(_cli, "recorded_tray_app", return_value=None)
+@unittest.skipIf(os.name == "nt", "macOS LaunchAgent tray")
 class TestTrayStop(unittest.TestCase):
     """Tests for 'ctx-guard tray stop'."""
 
@@ -325,6 +328,7 @@ class TestTrayStop(unittest.TestCase):
 
 
 @patch.object(_cli.sys, "platform", "darwin")
+@unittest.skipIf(os.name == "nt", "macOS LaunchAgent tray")
 class TestTrayInstall(unittest.TestCase):
     """Tests for 'ctx-guard tray install'."""
 
@@ -384,6 +388,7 @@ class TestTrayInstall(unittest.TestCase):
 
 @patch.object(_cli.sys, "platform", "darwin")
 @patch.object(_cli, "recorded_tray_app", return_value=None)
+@unittest.skipIf(os.name == "nt", "macOS LaunchAgent tray")
 class TestTrayUninstall(unittest.TestCase):
     """Tests for 'ctx-guard tray uninstall'."""
 
@@ -415,6 +420,7 @@ class TestTrayUninstall(unittest.TestCase):
 
 
 @patch.object(_cli.sys, "platform", "darwin")
+@unittest.skipIf(os.name == "nt", "macOS LaunchAgent tray")
 class TestTrayDefaultAction(unittest.TestCase):
     """Tests for default action when no argument is given."""
 
