@@ -1342,7 +1342,7 @@ fn seed_live_sessions(o: &mut Outcomes, projects: &Path) {
         if !live.contains(sid.as_str()) || o.trajectories.get(&sid).is_some() {
             continue;
         }
-        let Some(transcript) = crate::live::find_transcript(projects, &full) else {
+        let Some(transcript) = crate::live::find_transcript(projects, full) else {
             continue;
         };
         let Some(tokens) = live_tail_tokens(&transcript) else {
