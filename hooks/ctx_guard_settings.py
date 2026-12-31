@@ -23,6 +23,12 @@ import sys
 import tempfile
 import time
 
+# json.dump's Python encoder spends one recursion frame per nesting level, so
+# the default limit of 1000 made a settings file nested ~993 deep crash on
+# Windows where the Rust twin did not. Raise it so the dump limit matches
+# the Rust twin's DUMP_MAX_DEPTH.
+sys.setrecursionlimit(10000)
+
 OUR_SCRIPTS = (
     "context-guard",
     "ctxwarn",

@@ -19,7 +19,8 @@ use pypath::{exists, expand_home};
 use write::write_settings;
 
 /// Nodes `copy.deepcopy` can descend from `merge_into_file` before Python's recursion limit.
-const DEEPCOPY_MAX_HEIGHT: usize = 498;
+/// The Python module raises the limit to 10000, so the height is one container past that.
+const DEEPCOPY_MAX_HEIGHT: usize = 4999;
 /// The parsed settings may nest thousands deep; clone, compare and drop all recurse.
 const BIG_STACK: usize = 256 * 1024 * 1024;
 

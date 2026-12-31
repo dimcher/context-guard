@@ -9,6 +9,13 @@ next source. Fails open on any error.
 import json
 import os
 import re
+import sys
+
+# json.dump's Python encoder spends one recursion frame per nesting level, so
+# the default limit of 1000 made a config nested ~994 deep crash on Windows
+# (one container earlier than on Linux) where the Rust twin did not. Raise it
+# so the dump limit matches the Rust twin's DUMP_DEPTH.
+sys.setrecursionlimit(10000)
 
 CONFIG_PATH = os.path.join(os.path.expanduser("~/.claude/context-guard"), "config.json")
 CALIBRATED_PATH = os.path.join(

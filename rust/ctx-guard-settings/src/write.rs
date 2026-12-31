@@ -6,12 +6,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 
 /// Containers `json.dump` can nest from `write_settings` before Python's recursion limit.
-/// Windows CPython's 1 MB main-thread stack stops one container earlier than the 8 MB
-/// Linux stack, so the limit is one less there.
-#[cfg(not(windows))]
-pub const DUMP_MAX_DEPTH: usize = 993;
-#[cfg(windows)]
-pub const DUMP_MAX_DEPTH: usize = 992;
+/// The Python module raises the recursion limit to 10000, so the dump limit is
+/// one container past that on every OS.
+pub const DUMP_MAX_DEPTH: usize = 10000;
 
 /// Writes through a temp file and a rename, so a crash never leaves a half-written settings.json.
 /// A symlinked settings.json keeps its link: the real file is replaced.
