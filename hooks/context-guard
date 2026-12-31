@@ -28,6 +28,9 @@ BASH_BUDGET = 8000
 READ_BUDGET = 60000
 READ_LINES = 500
 IMAGE_BUDGET = 100000
+IMAGE_COUNT_LIMIT = 8
+IMAGE_COUNT_SHRINK_AT = 6
+IMAGE_TINY_PX = 250
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 STATE_DIR = os.path.expanduser("~/.claude/context-guard")
 SPILL_DIR = os.path.join(STATE_DIR, "spill")
@@ -53,6 +56,68 @@ def pre_tool_output(updated_input=None, note=None):
     if note:
         out["additionalContext"] = note
     return {"hookSpecificOutput": out}
+
+
+def pre_tool_deny(reason):
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    }
+
+
+def _image_data(block):
+    """Base64 payload of an image block, in either transcript shape."""
+    if not isinstance(block, dict) or block.get("type") != "image":
+        return ""
+    source = block.get("source")
+    if isinstance(source, dict) and isinstance(source.get("data"), str):
+        return source["data"]
+    file = block.get("file")
+    if isinstance(file, dict) and isinstance(file.get("base64"), str):
+        return file["base64"]
+    return ""
+
+
+def _image_count_in(value):
+    if isinstance(value, dict):
+        return (1 if _image_data(value) else 0) + sum(
+            _image_count_in(child) for child in value.values()
+        )
+    if isinstance(value, list):
+        return sum(_image_count_in(child) for child in value)
+    return 0
+
+
+def image_count_since_compact(payload):
+    """Image blocks in the transcript since the last compact marker.
+
+    The API caps a request at 8 images / 12 MiB total, so the count matters
+    as much as the bytes: many small images still blow the cap.
+    """
+    path = payload.get("transcript_path")
+    if not isinstance(path, str):
+        return 0
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return 0
+    count = 0
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if entry.get("isCompactSummary") or (
+            entry.get("type") == "system" and entry.get("subtype") == "compact_boundary"
+        ):
+            count = 0
+            continue
+        count += _image_count_in(entry)
+    return count
 
 
 def is_main_thread(payload):
@@ -188,10 +253,13 @@ def file_size(path):
         return 0
 
 
-def shrink_image(path):
+def shrink_image(path, max_px=None):
     import subprocess
 
-    result = subprocess.run([SHRINK, path], capture_output=True, text=True, timeout=20)
+    args = [SHRINK, path]
+    if max_px is not None:
+        args.append(str(max_px))
+    result = subprocess.run(args, capture_output=True, text=True, timeout=20)
     small = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
     return small if result.returncode == 0 and os.path.isfile(small) else None
 
@@ -202,8 +270,34 @@ def read_mode():
     return value if value in ("off", "log", "trim") else "trim"
 
 
-def guard_image(tool_input, path, size, mode):
-    if "-small" in os.path.basename(path) or size <= IMAGE_BUDGET:
+def guard_image(payload, tool_input, path, size, mode):
+    if "-small" in os.path.basename(path):
+        return None
+    # The API caps a request at 8 images / 12 MiB total. Once 8 images are
+    # already in the conversation, a 9th Read would fail the whole request,
+    # so deny it and let the agent compact first. At 6, shrink hard so the
+    # last two slots stay cheap.
+    count = image_count_since_compact(payload)
+    if count >= IMAGE_COUNT_LIMIT:
+        if mode == "log":
+            log_event("image_would_deny", {"path": path, "count": count})
+            return None
+        log_event("image_cap_reached", {"path": path, "count": count})
+        return pre_tool_deny(
+            f"context-guard: {count} images are already in this conversation and the API allows at most 8 per request. Run /compact, then re-read {path}."
+        )
+    if count >= IMAGE_COUNT_SHRINK_AT:
+        if mode == "log":
+            log_event("image_would_shrink", {"path": path, "bytes": size})
+            return None
+        small = shrink_image(path, IMAGE_TINY_PX)
+        if not small:
+            log_event("shrink_failed", {"path": path, "bytes": size})
+            return None
+        log_event("image", {"path": path, "bytes": size, "count": count})
+        note = f"context-guard: {path} was {size} bytes and {count} images are already in this conversation, so a tiny copy was read instead: {small}. Read the original only if small text must be read exactly, and crop it first."
+        return pre_tool_output(updated_input={**tool_input, "file_path": small}, note=note)
+    if size <= IMAGE_BUDGET:
         return None
     if mode == "log":
         log_event("image_would_shrink", {"path": path, "bytes": size})
@@ -240,7 +334,7 @@ def guard_read(payload):
     path = tool_input.get("file_path", "")
     size = file_size(path)
     if path.lower().endswith(IMAGE_EXTS):
-        return guard_image(tool_input, path, size, mode)
+        return guard_image(payload, tool_input, path, size, mode)
     return guard_text_read(payload, tool_input, path, size, mode)
 
 

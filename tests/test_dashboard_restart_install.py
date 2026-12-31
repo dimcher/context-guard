@@ -585,6 +585,34 @@ class TestHomeWithASpaceAndUnicode(RestartHome):
         self.assertEqual(done.returncode, 0, done.stderr)
 
 
+class TestBash32Lowercase(RestartHome):
+    """macOS ships bash 3.2, which has no ${w,,}; lowercasing must be builtins."""
+
+    def test_path_word_lowercases_mixed_case_paths(self):
+        done = self.run_shell(
+            "echo \"$(dashboard_path_word 'C:\\Users\\Dima\\Dashboard\\Server.PY')\"",
+            "echo \"$(dashboard_path_word '/Users/Dima/.claude/scripts/dashboard/server.py')\"",
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(
+            done.stdout.splitlines(),
+            [
+                "/users/dima/dashboard/server.py",
+                "/users/dima/.claude/scripts/dashboard/server.py",
+            ],
+        )
+
+    def test_lower_keeps_glob_characters_literal(self):
+        done = self.run_shell("echo \"$(dashboard_lower 'AbC*?[]xYz09')\"")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), "abc*?[]xyz09")
+
+    def test_our_server_with_uppercase_path_is_stopped(self):
+        ours = self.start_listener("Home/.claude/scripts/dashboard", "server.py")
+        self.run_shell("dashboard_stop_for_upgrade")
+        self.assertTrue(self.gone(ours))
+
+
 class TestSpacedPathCandidates(RestartHome):
     home_name = "John Smith"
 
