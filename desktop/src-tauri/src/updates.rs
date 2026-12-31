@@ -478,18 +478,20 @@ pub fn install_update(app: &AppHandle<Wry>) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let Some(tag) = available() else {
+        if available().is_none() {
             INSTALLING.store(false, std::sync::atomic::Ordering::SeqCst);
             return;
-        };
+        }
         let installed = async {
+            // Install the freshly fetched latest, not the banner's tag: a
+            // release published between the check and the click must not
+            // discard the whole update.
             let Some((latest, assets)) = latest_release_assets().await else {
+                log::warn!("Update: could not fetch the latest release");
                 return false;
             };
-            if latest != tag {
-                return false;
-            }
             let Some(url) = find_asset(&assets, asset_name()) else {
+                log::warn!("Update: no {name} asset in {latest}", name = asset_name());
                 return false;
             };
             let Some(home) = crate::proc::home_dir() else {
@@ -498,17 +500,19 @@ pub fn install_update(app: &AppHandle<Wry>) {
             let work = home
                 .join(".claude")
                 .join("context-guard")
-                .join(format!("update-{tag}"));
+                .join(format!("update-{latest}"));
             let _ = std::fs::remove_dir_all(&work);
             if std::fs::create_dir_all(&work).is_err() {
                 return false;
             }
             let zip = work.join("tray.zip");
             if !download_asset(&url, &zip).await {
+                log::warn!("Update: download of {latest} failed");
                 return false;
             }
             let unpacked = work.join("unpacked");
             if !unpack_zip(&zip, &unpacked) {
+                log::warn!("Update: unpack of {latest} failed");
                 return false;
             }
             let source = if cfg!(target_os = "macos") {
@@ -517,9 +521,10 @@ pub fn install_update(app: &AppHandle<Wry>) {
                 unpacked.join("CtxGuard.exe")
             };
             if !source.exists() {
+                log::warn!("Update: {source} missing after unpack", source = source.display());
                 return false;
             }
-            swap_and_restart(&source, &tag)
+            swap_and_restart(&source, &latest)
         }
         .await;
         INSTALLING.store(false, std::sync::atomic::Ordering::SeqCst);

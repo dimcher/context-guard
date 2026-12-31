@@ -359,12 +359,13 @@ fn file_size(path: &str) -> u64 {
     fs::metadata(path).map(|m| m.len()).unwrap_or(0)
 }
 
-fn shrink_image(path: &str) -> Option<String> {
-    let out = Command::new(shrink_cmd())
-        .arg(path)
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
+fn shrink_image(path: &str, max_px: Option<u32>) -> Option<String> {
+    let mut command = Command::new(shrink_cmd());
+    command.arg(path);
+    if let Some(max_px) = max_px {
+        command.arg(max_px.to_string());
+    }
+    let out = command.output().ok().filter(|o| o.status.success())?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let small = stdout.trim().lines().last()?.trim().to_string();
     Path::new(&small).is_file().then_some(small)
@@ -382,7 +383,64 @@ fn read_mode() -> &'static str {
     }
 }
 
+/// Base64 bytes of image blocks in the transcript since the last compact
+/// marker. The 32MB per-request cap is bytes, so a busy session can blow past
+/// it mid-turn, before idle-compact ever fires.
+fn image_bytes_since_compact(path: &str) -> u64 {
+    let Ok(text) = fs::read_to_string(path) else {
+        return 0;
+    };
+    let mut total: u64 = 0;
+    for line in text.lines() {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if entry.get("isCompactSummary").is_some_and(is_truthy)
+            || (entry.get("type").and_then(Value::as_str) == Some("system")
+                && entry.get("subtype").and_then(Value::as_str) == Some("compact_boundary"))
+        {
+            total = 0;
+            continue;
+        }
+        total += image_bytes_in(&entry);
+    }
+    total
+}
+
+fn image_bytes_in(value: &Value) -> u64 {
+    match value {
+        Value::Object(map) => {
+            let mut total = if map.get("type").and_then(Value::as_str) == Some("image") {
+                map.get("source")
+                    .and_then(|source| source.get("data"))
+                    .and_then(Value::as_str)
+                    .map_or(0, str::len) as u64
+            } else {
+                0
+            };
+            for child in map.values() {
+                total += image_bytes_in(child);
+            }
+            total
+        }
+        Value::Array(items) => items.iter().map(image_bytes_in).sum(),
+        _ => 0,
+    }
+}
+
+/// Half the 32MB per-request cap: past this, shrink images harder so the
+/// request stays under the cap even before idle-compact fires.
+const IMAGE_CUMULATIVE_LIMIT: u64 = 16_000_000;
+
+fn over_image_budget(payload: &Value) -> bool {
+    payload
+        .get("transcript_path")
+        .and_then(Value::as_str)
+        .is_some_and(|path| image_bytes_since_compact(path) >= IMAGE_CUMULATIVE_LIMIT)
+}
+
 fn guard_image(
+    payload: &Value,
     tool_input: &Map<String, Value>,
     path: &str,
     size: u64,
@@ -399,7 +457,7 @@ fn guard_image(
         log_event("image_would_shrink", json!({ "path": path, "bytes": size }));
         return None;
     }
-    let Some(small) = shrink_image(path) else {
+    let Some(small) = shrink_image(path, over_image_budget(payload).then_some(400)) else {
         log_event("shrink_failed", json!({ "path": path, "bytes": size }));
         return None;
     };
@@ -468,7 +526,7 @@ fn guard_read(payload: &Value) -> Option<Value> {
     }
     let lower = path.to_ascii_lowercase();
     if IMAGE_EXTS.iter().any(|e| lower.ends_with(e)) {
-        return guard_image(&tool_input, path, size, mode);
+        return guard_image(payload, &tool_input, path, size, mode);
     }
     guard_text_read(payload, &tool_input, path, size, mode)
 }
