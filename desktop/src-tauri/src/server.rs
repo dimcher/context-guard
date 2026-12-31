@@ -1022,7 +1022,7 @@ mod tests {
     fn a_silent_compiled_server_gives_way_only_to_a_recorded_python() {
         assert!(compiled_gives_way(true, Some(vec!["/p/python".to_string()])));
         assert!(!compiled_gives_way(true, None));
-        assert!(!compiled_gives_way(false, Some("/p/python")));
+        assert!(!compiled_gives_way(false, Some(vec!["/p/python".to_string()])));
     }
 
     #[test]

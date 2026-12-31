@@ -450,14 +450,20 @@ fn guard_image(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    if base.contains("-small") || size <= IMAGE_BUDGET {
+    if base.contains("-small") {
+        return None;
+    }
+    // Past the cumulative budget, shrink even sub-budget images: the cap is
+    // the running total, not any single file.
+    let over = over_image_budget(payload);
+    if !over && size <= IMAGE_BUDGET {
         return None;
     }
     if mode == "log" {
         log_event("image_would_shrink", json!({ "path": path, "bytes": size }));
         return None;
     }
-    let Some(small) = shrink_image(path, over_image_budget(payload).then_some(400)) else {
+    let Some(small) = shrink_image(path, over.then_some(400)) else {
         log_event("shrink_failed", json!({ "path": path, "bytes": size }));
         return None;
     };
@@ -760,6 +766,57 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn image_bytes_sum_only_since_the_last_compact() {
+        let dir = scratch("image-bytes");
+        let image = |data: &str| {
+            json!({"type": "assistant", "message": {"content": [
+                {"type": "image", "source": {"type": "base64", "data": data}}
+            ]}})
+        };
+        let transcript = [
+            image("aaaa").to_string(),
+            json!({"type": "system", "subtype": "compact_boundary"}).to_string(),
+            image("bbbbbb").to_string(),
+            json!({"type": "user", "message": {"content": "hi"}}).to_string(),
+            image("cc").to_string(),
+        ]
+        .join("\n");
+        let path = write_file(&dir, "t.jsonl", transcript.as_bytes());
+        assert_eq!(image_bytes_since_compact(path.to_str().unwrap()), 8);
+    }
+
+    #[test]
+    fn image_bytes_reset_on_a_compact_summary() {
+        let dir = scratch("image-bytes-summary");
+        let transcript = [
+            json!({"type": "assistant", "message": {"content": [
+                {"type": "image", "source": {"type": "base64", "data": "0123456789"}}
+            ]}}).to_string(),
+            json!({"type": "assistant", "isCompactSummary": true, "message": {"content": "summary"}})
+                .to_string(),
+        ]
+        .join("\n");
+        let path = write_file(&dir, "t.jsonl", transcript.as_bytes());
+        assert_eq!(image_bytes_since_compact(path.to_str().unwrap()), 0);
+    }
+
+    #[test]
+    fn over_image_budget_needs_sixteen_megabytes_since_compact() {
+        let dir = scratch("image-budget");
+        let big = "x".repeat(IMAGE_CUMULATIVE_LIMIT as usize);
+        let transcript = json!({"type": "assistant", "message": {"content": [
+            {"type": "image", "source": {"type": "base64", "data": big}}
+        ]}})
+        .to_string();
+        let path = write_file(&dir, "t.jsonl", transcript.as_bytes());
+        let payload = json!({"transcript_path": path.to_str().unwrap()});
+        assert!(over_image_budget(&payload));
+        let missing = json!({"transcript_path": "/no/such/transcript.jsonl"});
+        assert!(!over_image_budget(&missing));
+        assert!(!over_image_budget(&json!({})));
     }
 
     #[test]
