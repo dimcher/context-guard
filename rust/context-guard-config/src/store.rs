@@ -14,9 +14,17 @@ use std::path::{Path, PathBuf};
 pub type Dict = Vec<(String, Value)>;
 
 /// How deep the `set` and `preset` paths may nest before `json.dump` raises `RecursionError`.
+/// Windows CPython's 1 MB main-thread stack stops one container earlier than the 8 MB
+/// Linux stack, so the limit is one less there.
+#[cfg(not(windows))]
 pub const DUMP_DEPTH: usize = 994;
+#[cfg(windows)]
+pub const DUMP_DEPTH: usize = 993;
 /// The wizard calls the same commands one frame deeper, so one level less fits.
+#[cfg(not(windows))]
 pub const WIZARD_DUMP_DEPTH: usize = 993;
+#[cfg(windows)]
+pub const WIZARD_DUMP_DEPTH: usize = 992;
 
 const TEMP_CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789_";
 const TEMP_ATTEMPTS: usize = 10000;
