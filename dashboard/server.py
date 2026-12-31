@@ -1383,6 +1383,32 @@ def compute_about() -> dict:
 CONFIG_MODULE_PATH = Path(__file__).resolve().parent.parent / "hooks" / "ctx_guard_config.py"
 CHART_LINE_KEYS = {"threshold": "idle_compact_tokens", "ceiling": "idle_compact_ceiling"}
 
+THEMES = ("dark", "light")
+
+
+def _theme_file():
+    """The file holding the dashboard theme, under the (patchable) STATE_DIR."""
+    return STATE_DIR / "theme.json"
+
+
+def _read_theme():
+    """The stored theme, or None when unset or unreadable."""
+    try:
+        data = json.loads(_theme_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    theme = data.get("theme") if isinstance(data, dict) else None
+    return theme if theme in THEMES else None
+
+
+def _write_theme(theme):
+    """Store the theme atomically, so a crash mid-write never leaves a torn file."""
+    path = _theme_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps({"theme": theme}), encoding="utf-8")
+    tmp.replace(path)
+
 
 def _load_config_module():
     """Load hooks/ctx_guard_config.py fresh, so edits to config.json are seen at once."""
@@ -1715,6 +1741,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             "/api/timeline",
             "/api/live",
             "/api/config",
+            "/api/theme",
             "/api/health",
             "/api/info",
             "/api/about",
@@ -1798,6 +1825,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._serve_json(live_dashboard_data(*load_window(days))["timeline"])
         elif path == "/api/config":
             self._serve_config_get()
+        elif path == "/api/theme":
+            self._serve_theme_get()
         elif path == "/api/health":
             self._serve_json({"status": "ok", "server": "ctx-guard-dashboard"})
         elif path == "/api/info":
@@ -1814,6 +1843,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/config":
             self._serve_config_post()
+        elif path == "/api/theme":
+            self._serve_theme_post()
         else:
             self._send_error(405, "Method not allowed")
 
@@ -1905,6 +1936,28 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 _shutdown_event.wait(timeout=SSE_INTERVAL)
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
+
+    def _serve_theme_get(self):
+        """Return the stored dashboard theme, or null when none was chosen yet."""
+        self._serve_json({"theme": _read_theme()})
+
+    def _serve_theme_post(self):
+        """Store the dashboard theme from a POST body."""
+        if not self._content_type_is_json():
+            self._send_error(415, "Content-Type must be application/json")
+            return
+        data = self._read_json_body()
+        if data is None:
+            return
+        if not isinstance(data, dict) or data.get("theme") not in THEMES:
+            self._send_error(400, 'Body must be {"theme": "dark" or "light"}')
+            return
+        try:
+            _write_theme(data["theme"])
+        except OSError as e:
+            self._send_error(500, f"Failed to write theme: {e}")
+            return
+        self._serve_json({"status": "ok", "theme": data["theme"]})
 
     def _serve_config_get(self):
         """Return current config values with source labels, defaults, validation bounds, and presets."""

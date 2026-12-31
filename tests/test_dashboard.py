@@ -985,6 +985,73 @@ class TestConfigPostSecurity(unittest.TestCase):
         self._assert_rejected_and_config_valid('{"idle_compact_wait": true}')
 
 
+class TestThemePersistence(StateDirTestCase):
+    """The dashboard theme is stored server-side, so it survives a fresh profile."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server = server.HTTPServer(("127.0.0.1", 0), server.DashboardHandler)
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def _get(self, path, host=None):
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("GET", path, headers={"Host": host or f"127.0.0.1:{self.port}"})
+        resp = conn.getresponse()
+        body = resp.read()
+        conn.close()
+        return resp.status, json.loads(body) if resp.status == 200 and body else None
+
+    def _post(self, body, headers=None, host=None):
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=5)
+        merged = {"Content-Type": "application/json", "Host": host or f"127.0.0.1:{self.port}"}
+        merged.update(headers or {})
+        conn.request("POST", "/api/theme", body=body, headers=merged)
+        resp = conn.getresponse()
+        resp.read()
+        conn.close()
+        return resp.status
+
+    def test_theme_is_null_until_chosen(self):
+        status, data = self._get("/api/theme")
+        assert status == 200
+        assert data == {"theme": None}
+
+    def test_post_stores_the_theme_and_get_returns_it(self):
+        assert self._post('{"theme": "light"}') == 200
+        status, data = self._get("/api/theme")
+        assert status == 200
+        assert data == {"theme": "light"}
+        assert json.loads((self.state_dir / "theme.json").read_text()) == {"theme": "light"}
+
+    def test_post_rejects_an_unknown_theme(self):
+        assert self._post('{"theme": "sepia"}') == 400
+        assert self._get("/api/theme")[1] == {"theme": None}
+
+    def test_post_requires_json_content_type(self):
+        assert self._post('{"theme": "dark"}', headers={"Content-Type": "text/plain"}) == 415
+
+    def test_cross_origin_post_is_forbidden(self):
+        assert self._post('{"theme": "dark"}', headers={"Origin": "http://evil.example"}) == 403
+        assert self._get("/api/theme")[1] == {"theme": None}
+
+    def test_rebound_host_is_forbidden(self):
+        assert self._get("/api/theme", host=f"evil.example:{self.port}")[0] == 403
+
+    def test_corrupt_theme_file_reads_as_unset(self):
+        (self.state_dir / "theme.json").write_text("{not json")
+        assert self._get("/api/theme")[1] == {"theme": None}
+
+    def test_theme_with_wrong_shape_reads_as_unset(self):
+        (self.state_dir / "theme.json").write_text('{"theme": "blue"}')
+        assert self._get("/api/theme")[1] == {"theme": None}
+
+
 class TestDashboardHTMLStructure(unittest.TestCase):
     """Verify the dashboard HTML file has required elements."""
 
