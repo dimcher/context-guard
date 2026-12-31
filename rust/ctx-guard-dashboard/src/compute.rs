@@ -1345,9 +1345,10 @@ fn seed_live_sessions(o: &mut Outcomes, projects: &Path) {
         let Some(transcript) = crate::live::find_transcript(projects, full) else {
             continue;
         };
-        let Some(tokens) = live_tail_tokens(&transcript) else {
-            continue;
-        };
+        // No usage line yet (first turn still in flight): seed a 0-token
+        // point so the session counts from the moment it opens, not from
+        // its first completed response.
+        let tokens = live_tail_tokens(&transcript).unwrap_or(0);
         let ts = std::fs::metadata(&transcript)
             .and_then(|m| m.modified())
             .ok()

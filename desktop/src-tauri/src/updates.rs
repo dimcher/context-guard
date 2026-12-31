@@ -490,11 +490,16 @@ pub fn install_update(app: &AppHandle<Wry>) {
                 log::warn!("Update: could not fetch the latest release");
                 return false;
             };
+            if !is_newer(&latest, &current_version().unwrap_or_default()) {
+                log::info!("Update: {latest} is not newer than the installed version");
+                return false;
+            }
             let Some(url) = find_asset(&assets, asset_name()) else {
                 log::warn!("Update: no {name} asset in {latest}", name = asset_name());
                 return false;
             };
             let Some(home) = crate::proc::home_dir() else {
+                log::warn!("Update: home directory unknown");
                 return false;
             };
             let work = home
@@ -503,6 +508,7 @@ pub fn install_update(app: &AppHandle<Wry>) {
                 .join(format!("update-{latest}"));
             let _ = std::fs::remove_dir_all(&work);
             if std::fs::create_dir_all(&work).is_err() {
+                log::warn!("Update: could not create {}", work.display());
                 return false;
             }
             let zip = work.join("tray.zip");
@@ -590,6 +596,25 @@ mod tests {
         );
         assert_eq!(find_asset(&assets, "ctx-guard-tray-linux.zip"), None);
         assert_eq!(find_asset(&[], "ctx-guard-tray-macos.zip"), None);
+    }
+
+    #[test]
+    fn install_only_when_latest_is_newer_than_installed() {
+        // The click installs the freshly fetched latest, but never reinstalls
+        // the same or an older build when the banner is stale.
+        assert!(is_newer("v0.641.2", "v0.641.0"));
+        assert!(!is_newer("v0.641.0", "v0.641.0"));
+        assert!(!is_newer("v0.640.9", "v0.641.0"));
+        assert!(!is_newer("v0.642.0-beta.1", "v0.641.0"));
+        assert!(!is_newer("v0.641.2", "unknown"));
+    }
+
+    #[test]
+    fn available_round_trips_through_set_available() {
+        set_available(Some("v9.9.9".to_string()));
+        assert_eq!(available().as_deref(), Some("v9.9.9"));
+        set_available(None);
+        assert!(available().is_none());
     }
 
     #[test]
