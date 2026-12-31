@@ -261,6 +261,10 @@ jobs:
           CTX_GUARD_REF: ${{ github.head_ref || github.ref_name }}
         run: |
           rm "$SMOKE_HOME/.claude/scripts/hooks/ctxwarn"
+          # USERPROFILE is overridden below, so name the real rustup folders first:
+          # a PR that changes Rust sources has no prebuilt release yet, so update.sh
+          # builds with cargo, which rust-binaries.sh finds under USERPROFILE.
+          export CARGO_HOME="$(cygpath -m "$USERPROFILE")/.cargo" RUSTUP_HOME="$(cygpath -m "$USERPROFILE")/.rustup"
           export HOME="$(cygpath -u "$SMOKE_HOME")" USERPROFILE="$(cygpath -w "$SMOKE_HOME")"
           bash update.sh
           test -f "$SMOKE_HOME/.claude/scripts/hooks/ctxwarn"
