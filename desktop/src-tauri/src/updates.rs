@@ -41,7 +41,11 @@ pub fn current_version() -> Option<String> {
     let home = crate::proc::home_dir()?;
     let text =
         std::fs::read_to_string(home.join(".claude").join("scripts").join("VERSION")).ok()?;
-    let first = text.lines().next()?.trim();
+    // A VERSION written by an older tray update used PowerShell 5.1's
+    // default UTF-16LE encoding, so its bytes read back as NUL-interleaved
+    // text. Drop the NULs so such a file still parses.
+    let first = text.replace('\0', "");
+    let first = first.lines().next()?.trim();
     (!first.is_empty()).then(|| first.to_string())
 }
 
@@ -424,7 +428,7 @@ fn swap_and_restart(source: &std::path::Path, tag: &str) -> bool {
          $ok = $false\n\
          try {{ Copy-Item -Force '{}' '{}' -ErrorAction Stop; $ok = $true }} catch {{}}\n\
          if ($ok) {{\n\
-           Set-Content -Path '{}.tmp' -Value '{}'\n\
+           Set-Content -Path '{}.tmp' -Value '{}' -Encoding ascii\n\
            Move-Item -Force '{}.tmp' '{}'\n\
            Remove-Item -Force '{}' -ErrorAction SilentlyContinue\n\
          }} elseif (Test-Path '{}') {{\n\
