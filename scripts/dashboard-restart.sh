@@ -195,8 +195,9 @@ dashboard_word_is_compiled() {
     # Inline the path-word spelling: a $(dashboard_path_word) subshell per
     # word cost ~24ms each on Windows, so a 300-word command line took minutes.
     local w=${1//\\//}
-    w=${w#??:}  # drop a Windows drive letter: C:/x and /x are the same file here
-    w=${w,,%.exe}
+    w=${w#?:}  # drop a Windows drive letter: C:/x and /x are the same file here
+    w=${w,,}
+    w=${w%.exe}
     case "$w" in
         */ctx-guard-dashboard) dashboard_word_under_install "$1" ;;
         *) return 1 ;;
@@ -205,8 +206,9 @@ dashboard_word_is_compiled() {
 
 dashboard_word_is_python() {
     local w=${1//\\//}
-    w=${w#??:}
-    w=${w,,%.exe}
+    w=${w#?:}
+    w=${w,,}
+    w=${w%.exe}
     case "$w" in
         */dashboard/server.py) dashboard_word_under_install "$1" ;;
         *) return 1 ;;
@@ -308,6 +310,15 @@ dashboard_pid_alive() {
         MSYS_NO_PATHCONV=1 tasklist /NH /FO CSV /FI "PID eq $1" 2>/dev/null |
             grep -q "\"$1\"" && return 0
         return 1
+    fi
+    # A zombie still answers kill -0, so check its state too: a listener
+    # started by the test process is its child until reaped.
+    if [ -r "/proc/$1/stat" ]; then
+        [ "$(sed -n 's/.*) \([A-Z]\).*/\1/p' "/proc/$1/stat" 2>/dev/null)" = "Z" ] && return 1
+    else
+        case "$(ps -o stat= -p "$1" 2>/dev/null)" in
+            *Z*) return 1 ;;
+        esac
     fi
     kill -0 "$1" 2>/dev/null
 }
