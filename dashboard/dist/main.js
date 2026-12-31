@@ -1282,22 +1282,51 @@
 		if (isTechTabActive()) renderTechTab(stats);
 		updateCharts(timeline, stats);
 	}
+	var THEME_KEY = "ctx-guard-theme";
+	function storedTheme() {
+		try {
+			const stored = localStorage.getItem(THEME_KEY);
+			return stored === "dark" || stored === "light" ? stored : null;
+		} catch {
+			return null;
+		}
+	}
 	function getPreferredTheme() {
-		const stored = localStorage.getItem("ctx-guard-theme");
-		if (stored) return stored;
-		return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+		return storedTheme() ?? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
 	}
 	function applyTheme(theme) {
 		document.documentElement.setAttribute("data-theme", theme);
 		requireElement("theme-icon").textContent = theme === "dark" ? "☀️" : "🌙";
-		localStorage.setItem("ctx-guard-theme", theme);
+		try {
+			localStorage.setItem(THEME_KEY, theme);
+		} catch {}
 		resetTokenChart();
 		if (window.__lastTimeline && window.__lastStats) updateCharts(window.__lastTimeline, window.__lastStats);
 	}
+	function saveThemeToServer(theme) {
+		fetch("/api/theme", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ theme })
+		}).catch(() => void 0);
+	}
 	function toggleTheme() {
-		applyTheme((document.documentElement.getAttribute("data-theme") || "dark") === "dark" ? "light" : "dark");
+		const next = (document.documentElement.getAttribute("data-theme") || "dark") === "dark" ? "light" : "dark";
+		applyTheme(next);
+		saveThemeToServer(next);
+	}
+	async function loadServerTheme() {
+		try {
+			const resp = await fetch("/api/theme");
+			if (!resp.ok) return;
+			const data = await resp.json();
+			if (data.theme === "dark" || data.theme === "light") {
+				if (document.documentElement.getAttribute("data-theme") !== data.theme) applyTheme(data.theme);
+			} else if (data.theme === null) saveThemeToServer(document.documentElement.getAttribute("data-theme") || "dark");
+		} catch {}
 	}
 	applyTheme(getPreferredTheme());
+	loadServerTheme();
 	var HTML_ESCAPES = {
 		"&": "&amp;",
 		"<": "&lt;",
