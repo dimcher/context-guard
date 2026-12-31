@@ -91,6 +91,24 @@ dashboard_process_cwd() {
     lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1
 }
 
+# Lower-case with builtins only: ${w,,} needs bash 4, but macOS ships bash 3.2.
+dashboard_lower() {
+    local s=$1 out= i c prefix
+    local upper='ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+    local lower='abcdefghijklmnopqrstuvwxyz'
+    for ((i = 0; i < ${#s}; i++)); do
+        c=${s:i:1}
+        case $upper in
+            *"$c"*)
+                prefix=${upper%%"$c"*}
+                out+=${lower:${#prefix}:1}
+                ;;
+            *) out+=$c ;;
+        esac
+    done
+    printf '%s' "$out"
+}
+
 # A command word as a lower-case path with / separators and no .exe suffix, so
 # Windows backslash paths read like the POSIX ones.
 dashboard_path_word() {
@@ -98,7 +116,7 @@ dashboard_path_word() {
     # per call made a long command line take minutes on Windows.
     local w=${1//\\//}
     w=${w#?:}  # drop a Windows drive letter: C:/x and /x are the same file here
-    w=${w,,}
+    w=$(dashboard_lower "$w")
     w=${w%.exe}
     printf '%s' "$w"
 }
@@ -196,7 +214,7 @@ dashboard_word_is_compiled() {
     # word cost ~24ms each on Windows, so a 300-word command line took minutes.
     local w=${1//\\//}
     w=${w#?:}  # drop a Windows drive letter: C:/x and /x are the same file here
-    w=${w,,}
+    w=$(dashboard_lower "$w")
     w=${w%.exe}
     case "$w" in
         */ctx-guard-dashboard) dashboard_word_under_install "$1" ;;
@@ -207,7 +225,7 @@ dashboard_word_is_compiled() {
 dashboard_word_is_python() {
     local w=${1//\\//}
     w=${w#?:}
-    w=${w,,}
+    w=$(dashboard_lower "$w")
     w=${w%.exe}
     case "$w" in
         */dashboard/server.py) dashboard_word_under_install "$1" ;;
@@ -361,7 +379,7 @@ idle_compact_command_is_worker() {
     # Windows way first, then lower-case both and use / separators.
     local cmd home
     cmd=${1//\\//}
-    cmd=${cmd,,}
+    cmd=$(dashboard_lower "$cmd")
     if [ "${CTX_GUARD_IDLE_HOME:-}" != "$HOME" ] || [ -z "${CTX_GUARD_IDLE_HOME_WORD:-}" ]; then
         home=$HOME
         if command -v cygpath >/dev/null 2>&1; then
@@ -369,7 +387,7 @@ idle_compact_command_is_worker() {
         fi
         home=${home//\\//}
         CTX_GUARD_IDLE_HOME=$HOME
-        CTX_GUARD_IDLE_HOME_WORD=${home,,}
+        CTX_GUARD_IDLE_HOME_WORD=$(dashboard_lower "$home")
     fi
     home=$CTX_GUARD_IDLE_HOME_WORD
     case "$cmd" in
