@@ -5,7 +5,9 @@ pub use ctx_guard_common::surrogates::restore_surrogates;
 /// How many containers deep `json.dumps` can go from a request handler before it raises.
 pub const OUTPUT_DEPTH: usize = 9996;
 /// How many containers deep `json.dump` into config.json can go before it raises.
-pub const CONFIG_DUMP_DEPTH: usize = 985;
+/// The Python module raises the recursion limit to 10000, so the dump limit is
+/// one container past that on every OS.
+pub const CONFIG_DUMP_DEPTH: usize = 10000;
 
 /// `json.dumps(value, indent=2)`.
 pub fn indented(value: &Value) -> Result<String, Crash> {

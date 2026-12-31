@@ -103,10 +103,22 @@ def write_jsonl(path, records):
 
 
 def replace_bytes(path, data):
-    """Swap in new file contents through a rename, as a fresh file."""
+    """Swap in new file contents through a rename, as a fresh file.
+
+    On Windows a rename over a file a server handler still has open fails
+    with WinError 5, where POSIX renames over open files freely. Retry briefly
+    so a handler finishing its read does not fail the whole test.
+    """
     staged = path.with_suffix(".staged")
     staged.write_bytes(data)
-    os.replace(staged, path)
+    for attempt in range(10):
+        try:
+            os.replace(staged, path)
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.05)
 
 
 class Layout:
@@ -897,20 +909,22 @@ class DashboardParity(unittest.TestCase):
     def test_seeded_fuzz_over_logs_and_outcomes(self):
         rng = random.Random(FUZZ_SEED)
         sessions = [SESSION, OTHER_SESSION, "short", "", "x" * 40, None, 5]
-        for case in range(FUZZ_CASES):
-            now = time.time()
-            outcomes = [random_outcome(rng, now, sessions) for _ in range(rng.randrange(25))]
-            entries = [random_log_entry(rng, now) for _ in range(rng.randrange(25))]
-            write_jsonl(
-                self.layout.state / "session-outcomes.jsonl",
-                [random_line(rng, r) for r in outcomes],
-            )
-            write_jsonl(self.layout.state / "log.jsonl", [random_line(rng, r) for r in entries])
-            days = rng.choice([b"", b"?days=1", b"?days=7", b"?days=30"])
-            for path in (b"/api/stats", b"/api/timeline"):
-                with self.subTest(case=case, path=path):
-                    self.assert_same(get(path + days))
-        write_fixtures(self.layout)
+        try:
+            for case in range(FUZZ_CASES):
+                now = time.time()
+                outcomes = [random_outcome(rng, now, sessions) for _ in range(rng.randrange(25))]
+                entries = [random_log_entry(rng, now) for _ in range(rng.randrange(25))]
+                write_jsonl(
+                    self.layout.state / "session-outcomes.jsonl",
+                    [random_line(rng, r) for r in outcomes],
+                )
+                write_jsonl(self.layout.state / "log.jsonl", [random_line(rng, r) for r in entries])
+                days = rng.choice([b"", b"?days=1", b"?days=7", b"?days=30"])
+                for path in (b"/api/stats", b"/api/timeline"):
+                    with self.subTest(case=case, path=path):
+                        self.assert_same(get(path + days))
+        finally:
+            write_fixtures(self.layout)
 
 
 INFO_VARYING = ("server", "pid", "started_at", "uptime_s", "port")

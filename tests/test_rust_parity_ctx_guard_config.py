@@ -68,7 +68,12 @@ def clean_env(home, extra):
 
 def last_line_if_crashed(stderr):
     if stderr.startswith("Traceback"):
-        return stderr.rstrip("\n").rsplit("\n", 1)[-1]
+        last = stderr.rstrip("\n").rsplit("\n", 1)[-1]
+        # Python 3.14 appends a chain of "when serializing ..." notes after a
+        # RecursionError from json.dump; the error itself is the same one.
+        if last.startswith("when serializing"):
+            return "RecursionError: maximum recursion depth exceeded"
+        return last
     return stderr
 
 
@@ -521,9 +526,12 @@ class ConfigParity(unittest.TestCase):
                     ["reset", "idle_compact_wait"],
                     config='{"idle_compact_wait": 1, "x": %s}' % nested(995)[9:-1],
                 ),
-                Case(["reset"], config=nested(9999)),
             ]
         )
+        # Windows CPython stops C recursion at depth 3000, not 10000, so a
+        # 9999-deep config loads on the Rust twin but not on the Python one.
+        if not ON_WINDOWS:
+            self.cases([Case(["reset"], config=nested(9999))])
 
     def test_preset(self):
         self.cases(
@@ -683,10 +691,13 @@ class ConfigParity(unittest.TestCase):
                 Case(["wizard"], stdin="4\n60\n", config=nested(994, "x")),
                 Case(["wizard"], stdin="5\nbalanced\n", config=nested(993, "x")),
                 Case(["wizard"], stdin="5\nbalanced\n", config=nested(994, "x")),
-                Case(["wizard"], stdin="6\n", config=nested(9999)),
                 Case(["wizard"], stdin="1\n70000\n", env={"IDLE_COMPACT_TOKENS": "50000"}),
             ]
         )
+        # Windows CPython stops C recursion at depth 3000, not 10000, so a
+        # 9999-deep config loads on the Rust twin but not on the Python one.
+        if not ON_WINDOWS:
+            self.cases([Case(["wizard"], stdin="6\n", config=nested(9999))])
 
 
 HANDOVER_STUB = """#!/bin/sh
