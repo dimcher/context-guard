@@ -367,9 +367,7 @@ class TestContextGuardParity(ParityCase):
 
         python, rust = run_pair("context-guard", "context-guard", build)
         self.assert_parity(python, rust)
-        assert (
-            python.stdout["hookSpecificOutput"]["permissionDecision"] == "deny"
-        )
+        assert python.stdout["hookSpecificOutput"]["permissionDecision"] == "deny"
 
     def test_paging_fields_use_python_truthiness(self):
         cases = [

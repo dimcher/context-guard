@@ -93,7 +93,7 @@ dashboard_process_cwd() {
 
 # Lower-case with builtins only: ${w,,} needs bash 4, but macOS ships bash 3.2.
 dashboard_lower() {
-    local s=$1 out= i c prefix
+    local s=$1 out="" i c prefix
     local upper='ABCDEFGHIJKLMNOPQRSTUVWXYZ'
     local lower='abcdefghijklmnopqrstuvwxyz'
     for ((i = 0; i < ${#s}; i++)); do
