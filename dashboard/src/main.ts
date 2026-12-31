@@ -43,27 +43,68 @@ function renderData(stats: StatsData, timeline: TimelineData): void {
 }
 
 /* ── Theme ──────────────────────────────────────────────────── */
+const THEME_KEY = 'ctx-guard-theme';
+
+function storedTheme(): string | null {
+  try {
+    const stored = localStorage.getItem(THEME_KEY);
+    return stored === 'dark' || stored === 'light' ? stored : null;
+  } catch {
+    return null; // Storage can be unavailable (private mode, WebView2 profile reset).
+  }
+}
+
 function getPreferredTheme(): string {
-  const stored = localStorage.getItem('ctx-guard-theme');
-  if (stored) return stored;
-  return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  return storedTheme() ?? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
 }
 
 function applyTheme(theme: string): void {
   document.documentElement.setAttribute('data-theme', theme);
   requireElement('theme-icon').textContent = theme === 'dark' ? '☀️' : '🌙';
-  localStorage.setItem('ctx-guard-theme', theme);
+  try {
+    localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    // Best effort only; the server copy is the one that survives.
+  }
   resetTokenChart();
   if (window.__lastTimeline && window.__lastStats) updateCharts(window.__lastTimeline, window.__lastStats);
 }
 
-function toggleTheme(): void {
-  const current = document.documentElement.getAttribute('data-theme') || 'dark';
-  applyTheme(current === 'dark' ? 'light' : 'dark');
+function saveThemeToServer(theme: string): void {
+  void fetch('/api/theme', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ theme }),
+  }).catch(() => undefined);
 }
 
-// Initialize theme
+function toggleTheme(): void {
+  const current = document.documentElement.getAttribute('data-theme') || 'dark';
+  const next = current === 'dark' ? 'light' : 'dark';
+  applyTheme(next);
+  saveThemeToServer(next);
+}
+
+async function loadServerTheme(): Promise<void> {
+  try {
+    const resp = await fetch('/api/theme');
+    if (!resp.ok) return;
+    const data = (await resp.json()) as { theme?: unknown };
+    if (data.theme === 'dark' || data.theme === 'light') {
+      if (document.documentElement.getAttribute('data-theme') !== data.theme) applyTheme(data.theme);
+    } else if (data.theme === null) {
+      // First run: seed the server with the localStorage/OS choice already applied.
+      saveThemeToServer(document.documentElement.getAttribute('data-theme') || 'dark');
+    }
+  } catch {
+    // Server theme is a nicety; the localStorage/OS choice already applied.
+  }
+}
+
+// Initialize theme: localStorage/OS first for a fast first paint, then the
+// server copy, which survives a fresh browser or WebView2 profile.
 applyTheme(getPreferredTheme());
+void loadServerTheme();
 
 /* ── Formatting helpers ─────────────────────────────────────── */
 const HTML_ESCAPES: Record<string, string> = {

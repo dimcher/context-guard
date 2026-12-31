@@ -5,6 +5,7 @@ All notable changes to context-guard are documented here.
 ## [Unreleased]
 
 ### Fixed
+- Dashboard: the theme selection now holds. It was kept only in `localStorage`, which is per-origin and per browser profile, so reopening the dashboard in a fresh profile (or the Tauri WebView2 window) fell back to the OS preference. The server now stores it in `~/.claude/context-guard/theme.json` (`GET`/`POST /api/theme`); the page applies the local copy first, then the server copy wins, and a toggle saves to both.
 - Windows: the dashboard fallback now runs `server.py` with a Python 3.10+ interpreter. The tray and `ctx-guard-cli` picked `py.exe` or `python.exe` by name, whose default on this machine is 3.9, and `server.py` uses `X | None` syntax, so the server exited immediately with a `TypeError`. Both now try `py -3.10` first, then scan the known install folders (including `%LOCALAPPDATA%\Python\pythoncore-3xx-64`) and PATH, running each candidate to confirm it is 3.10+.
 
 ### Features
