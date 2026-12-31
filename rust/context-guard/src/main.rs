@@ -85,6 +85,16 @@ fn log_event(kind: &str, detail: Value) {
     ctx_guard_common::log_event("context-guard", kind, detail);
 }
 
+fn deny_output(reason: &str) -> Value {
+    json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason
+        }
+    })
+}
+
 fn pre_tool_output(updated_input: Option<&Value>, note: Option<&str>) -> Value {
     let mut out = Map::new();
     out.insert("hookEventName".into(), json!("PreToolUse"));
@@ -411,10 +421,17 @@ fn image_bytes_in(value: &Value) -> u64 {
     match value {
         Value::Object(map) => {
             let mut total = if map.get("type").and_then(Value::as_str) == Some("image") {
-                map.get("source")
+                let source = map
+                    .get("source")
                     .and_then(|source| source.get("data"))
                     .and_then(Value::as_str)
-                    .map_or(0, str::len) as u64
+                    .map_or(0, str::len) as u64;
+                let file = map
+                    .get("file")
+                    .and_then(|file| file.get("base64"))
+                    .and_then(Value::as_str)
+                    .map_or(0, str::len) as u64;
+                source + file
             } else {
                 0
             };
@@ -439,6 +456,68 @@ fn over_image_budget(payload: &Value) -> bool {
         .is_some_and(|path| image_bytes_since_compact(path) >= IMAGE_CUMULATIVE_LIMIT)
 }
 
+/// Number of image blocks in the transcript since the last compact marker.
+/// The API caps a request at 8 images / 12 MiB total, so the count matters
+/// as much as the bytes: many small images still blow the cap.
+fn image_count_since_compact(path: &str) -> usize {
+    let Ok(text) = fs::read_to_string(path) else {
+        return 0;
+    };
+    let mut count: usize = 0;
+    for line in text.lines() {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if entry.get("isCompactSummary").is_some_and(is_truthy)
+            || (entry.get("type").and_then(Value::as_str) == Some("system")
+                && entry.get("subtype").and_then(Value::as_str) == Some("compact_boundary"))
+        {
+            count = 0;
+            continue;
+        }
+        count += image_count_in(&entry);
+    }
+    count
+}
+
+fn image_count_in(value: &Value) -> usize {
+    match value {
+        Value::Object(map) => {
+            let here = if map.get("type").and_then(Value::as_str) == Some("image") {
+                let has_data = map
+                    .get("source")
+                    .and_then(|source| source.get("data"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|data| !data.is_empty())
+                    || map
+                        .get("file")
+                        .and_then(|file| file.get("base64"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|data| !data.is_empty());
+                usize::from(has_data)
+            } else {
+                0
+            };
+            here + map.values().map(image_count_in).sum::<usize>()
+        }
+        Value::Array(items) => items.iter().map(image_count_in).sum(),
+        _ => 0,
+    }
+}
+
+fn image_count(payload: &Value) -> usize {
+    payload
+        .get("transcript_path")
+        .and_then(Value::as_str)
+        .map_or(0, image_count_since_compact)
+}
+
+/// The API allows at most 8 images per request; past this, deny the Read so
+/// the request never exceeds the cap. At 6, shrink hard to keep headroom.
+const IMAGE_COUNT_LIMIT: usize = 8;
+const IMAGE_COUNT_SHRINK_AT: usize = 6;
+const IMAGE_TINY_PX: u32 = 250;
+
 fn guard_image(
     payload: &Value,
     tool_input: &Map<String, Value>,
@@ -452,6 +531,41 @@ fn guard_image(
         .unwrap_or_default();
     if base.contains("-small") {
         return None;
+    }
+    // The API caps a request at 8 images / 12 MiB total. Once 8 images are
+    // already in the conversation, a 9th Read would fail the whole request,
+    // so deny it and let the agent compact first. At 6, shrink hard so the
+    // last two slots stay cheap.
+    let count = image_count(payload);
+    if count >= IMAGE_COUNT_LIMIT {
+        if mode == "log" {
+            log_event("image_would_deny", json!({ "path": path, "count": count }));
+            return None;
+        }
+        log_event("image_cap_reached", json!({ "path": path, "count": count }));
+        return Some(deny_output(&format!(
+            "context-guard: {count} images are already in this conversation and the API allows at most 8 per request. Run /compact, then re-read {path}."
+        )));
+    }
+    if count >= IMAGE_COUNT_SHRINK_AT {
+        if mode == "log" {
+            log_event("image_would_shrink", json!({ "path": path, "bytes": size }));
+            return None;
+        }
+        let Some(small) = shrink_image(path, Some(IMAGE_TINY_PX)) else {
+            log_event("shrink_failed", json!({ "path": path, "bytes": size }));
+            return None;
+        };
+        log_event(
+            "image",
+            json!({ "path": path, "bytes": size, "count": count }),
+        );
+        let note = format!(
+            "context-guard: {path} was {size} bytes and {count} images are already in this conversation, so a tiny copy was read instead: {small}. Read the original only if small text must be read exactly, and crop it first."
+        );
+        let mut updated = tool_input.clone();
+        updated.insert("file_path".into(), json!(small));
+        return Some(pre_tool_output(Some(&Value::Object(updated)), Some(&note)));
     }
     // Past the cumulative budget, shrink even sub-budget images: the cap is
     // the running total, not any single file.
@@ -801,6 +915,82 @@ mod tests {
         .join("\n");
         let path = write_file(&dir, "t.jsonl", transcript.as_bytes());
         assert_eq!(image_bytes_since_compact(path.to_str().unwrap()), 0);
+    }
+
+    #[test]
+    fn image_bytes_count_file_base64_shape() {
+        let dir = scratch("image-file-shape");
+        let transcript = [
+            json!({"type": "assistant", "message": {"content": [
+                {"type": "image", "file": {"base64": "0123456789"}}
+            ]}})
+            .to_string(),
+            json!({"type": "assistant", "message": {"content": [
+                {"type": "image", "source": {"type": "base64", "data": "abc"}}
+            ]}})
+            .to_string(),
+        ]
+        .join("\n");
+        let path = write_file(&dir, "t.jsonl", transcript.as_bytes());
+        assert_eq!(image_bytes_since_compact(path.to_str().unwrap()), 13);
+    }
+
+    #[test]
+    fn image_count_resets_on_compact_and_counts_both_shapes() {
+        let dir = scratch("image-count");
+        let image = |shape: &str| {
+            if shape == "file" {
+                json!({"type": "assistant", "message": {"content": [
+                    {"type": "image", "file": {"base64": "x"}}
+                ]}})
+            } else {
+                json!({"type": "assistant", "message": {"content": [
+                    {"type": "image", "source": {"type": "base64", "data": "x"}}
+                ]}})
+            }
+        };
+        let transcript = [
+            image("source").to_string(),
+            image("file").to_string(),
+            json!({"type": "system", "subtype": "compact_boundary"}).to_string(),
+            image("file").to_string(),
+            image("source").to_string(),
+            image("file").to_string(),
+        ]
+        .join("\n");
+        let path = write_file(&dir, "t.jsonl", transcript.as_bytes());
+        assert_eq!(image_count_since_compact(path.to_str().unwrap()), 3);
+    }
+
+    #[test]
+    fn guard_image_denies_at_the_eight_image_cap() {
+        let dir = scratch("image-cap-deny");
+        let image = json!({"type": "assistant", "message": {"content": [
+            {"type": "image", "file": {"base64": "x"}}
+        ]}})
+        .to_string();
+        let transcript = (0..IMAGE_COUNT_LIMIT)
+            .map(|_| image.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let path = write_file(&dir, "t.jsonl", transcript.as_bytes());
+        let payload = json!({"transcript_path": path.to_str().unwrap()});
+        let tool_input = json!({"file_path": "/tmp/shot.png"});
+        let out = guard_image(
+            &payload,
+            tool_input.as_object().unwrap(),
+            "/tmp/shot.png",
+            10,
+            "trim",
+        )
+        .expect("cap reached denies the read");
+        assert_eq!(
+            out["hookSpecificOutput"]["permissionDecision"].as_str(),
+            Some("deny")
+        );
+        assert!(out["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("/compact")));
     }
 
     #[test]

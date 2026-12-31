@@ -344,6 +344,33 @@ class TestContextGuardParity(ParityCase):
         ]
         assert rows
 
+    def test_image_read_denied_at_eight_images_since_compact(self):
+        def build(home):
+            path = home / "shot.png"
+            path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"x" * 300000)
+            transcript = home / "transcript.jsonl"
+            image = {
+                "type": "assistant",
+                "message": {"content": [{"type": "image", "file": {"base64": "x"}}]},
+            }
+            transcript.write_text(
+                "".join(json.dumps(image) + "\n" for _ in range(8)),
+                encoding="utf-8",
+                newline="\n",
+            )
+            return {
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Read",
+                "tool_input": {"file_path": str(path)},
+                "transcript_path": str(transcript),
+            }
+
+        python, rust = run_pair("context-guard", "context-guard", build)
+        self.assert_parity(python, rust)
+        assert (
+            python.stdout["hookSpecificOutput"]["permissionDecision"] == "deny"
+        )
+
     def test_paging_fields_use_python_truthiness(self):
         cases = [
             big_read(**{key: value})
