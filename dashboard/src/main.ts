@@ -55,9 +55,7 @@ function storedTheme(): string | null {
 }
 
 function getPreferredTheme(): string {
-  return (
-    storedTheme() ?? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
-  );
+  return storedTheme() ?? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
 }
 
 function applyTheme(theme: string): void {
