@@ -1103,6 +1103,18 @@ class TestConfirmation(IdleCompactParity):
         last = outcomes_of(python)[-1]
         assert (last["compacted"], last["decision"]) == (True, "sent")
 
+    def test_confirmed_compact_saves_the_post_tokens(self):
+        boundary = json.dumps(
+            {
+                "type": "system",
+                "subtype": "compact_boundary",
+                "compactMetadata": {"trigger": "manual", "preTokens": 90000, "postTokens": 31000},
+            }
+        )
+        python = self.check_worker([{"type": "ai-title"}], env={"FAKE_APPEND_ON_SEND": boundary})
+        assert self.results(python) == ["sent", "compact-confirmed"]
+        assert outcomes_of(python)[-1]["post_tokens"] == 31000
+
     def test_compact_summary_line_confirms_too(self):
         line = json.dumps({"type": "user", "isCompactSummary": True})
         python = self.check_worker([{"type": "ai-title"}], env={"FAKE_APPEND_ON_SEND": line})

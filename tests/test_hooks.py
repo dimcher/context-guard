@@ -1450,6 +1450,36 @@ class TestIdleCompactConfirmation(IdleCompactWorkerCase):
         assert self.results() == ["sent", "compact-confirmed"]
         assert (self.last_outcome()["compacted"], self.last_outcome()["decision"]) == (True, "sent")
 
+    def test_confirmed_compact_saves_the_post_tokens(self):
+        boundary = {
+            **self.BOUNDARY,
+            "compactMetadata": {"trigger": "manual", "preTokens": 90000, "postTokens": 31000},
+        }
+        self.run_worker(append_on_send=boundary)
+        assert self.last_outcome()["post_tokens"] == 31000
+        confirmed = [
+            row for row in self.read_jsonl("log.jsonl") if row.get("result") == "compact-confirmed"
+        ]
+        assert confirmed[-1]["pre_tokens"] == 90000
+        assert confirmed[-1]["post_tokens"] == 31000
+
+    def test_a_boundary_that_arrives_late_still_confirms(self):
+        import threading
+
+        def fake_iterm(tty, action, expected="", focus=""):
+            if action == "read":
+                return "❯\n"
+            threading.Timer(0.2, self.append_line, args=(self.BOUNDARY,)).start()
+            return "sent"
+
+        with (
+            patch.dict(os.environ, {"IDLE_COMPACT_CONFIRM_SECONDS": "5"}),
+            patch.object(self.mod, "run_iterm", side_effect=fake_iterm),
+        ):
+            self.mod.compact_when_idle("s1", self.path, 1.0, "/dev/ttys9", self.kwargs, 0, None)
+        assert self.results() == ["sent", "compact-confirmed"]
+        assert self.last_outcome()["compacted"] is True
+
     def test_no_boundary_is_a_miss(self):
         self.run_worker()
         assert self.results() == ["sent", "compact-missed"]
