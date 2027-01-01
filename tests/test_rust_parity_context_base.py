@@ -142,6 +142,14 @@ class ParityBase(unittest.TestCase):
     def rows(self, rows, relative="p/s.jsonl", hours_ago=1.0):
         return self.layout.transcript(relative, rows, hours_ago)
 
+    def symlink(self, link, target):
+        try:
+            link.symlink_to(target)
+        except OSError as exc:
+            if ON_WINDOWS:
+                self.skipTest(f"symlink needs Developer Mode or admin: {exc}")
+            raise
+
 
 def typical_session():
     return [
@@ -267,14 +275,14 @@ class TestGlob(ParityBase):
         target = self.layout.root / "elsewhere"
         target.mkdir()
         (target / "linked.jsonl").write_bytes(encoded([assistant(11)]))
-        (self.layout.projects / "link").symlink_to(target)
+        self.symlink(self.layout.projects / "link", target)
         (self.layout.projects / "dir.jsonl").mkdir()
         self.rows([assistant(12)], "p/s.jsonl")
         self.assert_both_modes()
 
     def test_broken_symlink_crashes(self):
         self.rows([assistant(1)])
-        (self.layout.projects / "gone.jsonl").symlink_to(self.layout.root / "nothing")
+        self.symlink(self.layout.projects / "gone.jsonl", self.layout.root / "nothing")
         python, _ = self.assert_both_modes()
         self.assertEqual(python[0], 1)
 
