@@ -35,6 +35,8 @@ Unified slash command for [context-guard](https://github.com/dimcher/context-gua
 3. Resolve the hook binary path using this discovery order:
    - `which <hook-name>` (works for Homebrew installs where hooks are symlinked into PATH)
    - `$(brew --prefix)/opt/context-guard/libexec/hooks/<hook-name>` (Homebrew)
+   - `~/.claude/scripts/bin/<hook-name>` (compiled binary; on Windows it is
+     `<hook-name>.exe` — check both spellings)
    - `~/.claude/scripts/hooks/<hook-name>` (manual/curl install)
 4. Run the resolved hook with any remaining arguments passed through.
 5. For `compact`: use osascript to type `/compact` into the active iTerm2 session:
@@ -55,6 +57,13 @@ resolve_hook() {
         command -v "$name"
     elif bp=$(brew --prefix 2>/dev/null) && [ -x "$bp/opt/context-guard/libexec/hooks/$name" ]; then
         echo "$bp/opt/context-guard/libexec/hooks/$name"
+    elif [ -x "$HOME/.claude/scripts/bin/$name" ] || [ -x "$HOME/.claude/scripts/bin/$name.exe" ]; then
+        # Compiled binary; on Windows the file is <name>.exe.
+        if [ -x "$HOME/.claude/scripts/bin/$name" ]; then
+            echo "$HOME/.claude/scripts/bin/$name"
+        else
+            echo "$HOME/.claude/scripts/bin/$name.exe"
+        fi
     elif [ -x "$HOME/.claude/scripts/hooks/$name" ]; then
         echo "$HOME/.claude/scripts/hooks/$name"
     else

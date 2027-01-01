@@ -15,7 +15,8 @@ This file carries the essentials for the Copilot CLI.
   Each is a standalone script reading a JSON payload on stdin.
 - `rust/` — Rust workspace (edition 2021, MSRV 1.89) with the compiled twins
   of the hooks plus `ctx-guard-common`. `desktop/src-tauri` is excluded.
-- `bin/` — helper scripts (`shrink`, `claude-roomy`, `ctx-guard`).
+- `bin/` — helper scripts (`shrink`, `claude-roomy`, `ctx-guard`,
+  `ctx-guard-no-python`).
 - `scripts/` — install/update helpers and `scripts/run-tests.py`.
 - `tests/` — Python `unittest` suite; runs with a temp `HOME`.
 - `dashboard/` — npm app (dependabot-managed).

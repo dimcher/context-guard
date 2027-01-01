@@ -20,9 +20,12 @@ Copilot gets the same guidance from this file (repo-wide) and from
     `context-base`, `ctx-status`, `ctx-statusline`, `session-snapshot`, `recall`
   - shared Python modules: `ctx_guard_*.py` (stdlib only)
 - `rust/` — Rust workspace (`Cargo.toml` at the root, edition 2021, MSRV 1.89)
-  with the compiled twins of the hooks plus `ctx-guard-common` shared code and
-  the `ctx-guard-cli` / `ctx-guard-settings` / `ctx-guard-dashboard` tools.
-  `desktop/src-tauri` is excluded from the workspace.
+  with the compiled twins of the hooks plus `ctx-guard-common` shared code,
+  the `recall-core` library the `recall` crate builds on, and the
+  `ctx-guard-cli` / `ctx-guard-settings` / `ctx-guard-dashboard` /
+  `context-guard-config` tools. `ctx-statusline` is the one hook with
+  no Rust twin (Python-only). `desktop/src-tauri` is excluded from the
+  workspace.
 - `bin/` — helper scripts (`shrink`, `claude-roomy`, `ctx-guard`, `ctx-guard-no-python`).
 - `scripts/` — install/update helpers, `scripts/run-tests.py`, and the
   `hooks.list` / `rust-binaries.list` manifests.
