@@ -330,7 +330,11 @@ fn parse_iso_epoch(stamp: &str) -> Option<f64> {
         |start: usize, len: usize| -> Option<i64> { stamp.get(start..start + len)?.parse().ok() };
     let (year, month, day) = (num(0, 4)?, num(5, 2)?, num(8, 2)?);
     let (hour, minute, second) = (num(11, 2)?, num(14, 2)?, num(17, 2)?);
-    if !(1..=12).contains(&month) || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 60
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
     {
         return None;
     }
