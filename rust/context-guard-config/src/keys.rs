@@ -303,7 +303,7 @@ mod tests {
         );
         assert_eq!(
             validate("nope", "1"),
-            Err("Unknown key 'nope'. Valid keys: idle_compact_cache_ratio, idle_compact_ceiling, idle_compact_tokens, idle_compact_wait, recall_enabled, recall_max_chars, recall_max_snippets, recall_prompts, recall_scope, recall_tokenizer, recall_vector_model, recall_vectors".into())
+            Err("Unknown key 'nope'. Valid keys: idle_compact_cache_ratio, idle_compact_ceiling, idle_compact_tokens, idle_compact_wait, recall_enabled, recall_max_chars, recall_max_snippets, recall_prompts, recall_scope, recall_smart, recall_tokenizer, recall_vector_model, recall_vectors".into())
         );
     }
 

@@ -436,9 +436,18 @@ class TestCalibratedThresholdTier(unittest.TestCase):
         fd, self.path = tempfile.mkstemp(suffix=".json")
         os.close(fd)
         self.mod.CALIBRATED_PATH = self.path
+        # Isolate config.json too: another test module may import ctx_guard_config
+        # before IsolatedHome starts, leaving CONFIG_PATH at the real home,
+        # whose config.json would win over the calibrated tier.
+        fd, self.config_path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        os.unlink(self.config_path)
+        self._saved_config_path = self.mod.CONFIG_PATH
+        self.mod.CONFIG_PATH = self.config_path
         self._cwd = os.getcwd()
 
     def tearDown(self):
+        self.mod.CONFIG_PATH = self._saved_config_path
         os.unlink(self.path)
         os.chdir(self._cwd)
 
