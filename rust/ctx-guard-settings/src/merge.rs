@@ -1,4 +1,6 @@
-use crate::command::{build_entry, can_run, compiled_binary, hook_command, Spec, HOOK_SPECS, READ_ONLY_MATCHER};
+use crate::command::{
+    build_entry, can_run, compiled_binary, hook_command, Spec, HOOK_SPECS, READ_ONLY_MATCHER,
+};
 use crate::ours::{is_our_statusline, is_ours, our_script_name};
 use crate::shlex::is_py_space;
 use crate::surrogates::Surrogates;
