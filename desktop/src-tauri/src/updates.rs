@@ -124,6 +124,60 @@ fn mark_notified(tag: &str) {
     let _ = std::fs::write(&path, tag);
 }
 
+/// Marker written just before a restart, so the new process can toast the
+/// version it just became instead of the old one guessing.
+fn installed_path() -> Option<std::path::PathBuf> {
+    crate::proc::home_dir().map(|home| {
+        home.join(".claude")
+            .join("context-guard")
+            .join("updated-to")
+    })
+}
+
+fn mark_installed(tag: &str) {
+    let Some(path) = installed_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&path, tag);
+}
+
+/// Toast the version an update just installed, once, then clear the marker.
+/// A failed toast keeps the marker, so the next launch retries.
+fn announce_installed(app: &AppHandle<Wry>) {
+    let Some(path) = installed_path() else {
+        return;
+    };
+    let Ok(tag) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let tag = tag.trim();
+    if tag.is_empty() {
+        return;
+    }
+    if notify_installed(app, tag) {
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+fn notify_installed(app: &AppHandle<Wry>, tag: &str) -> bool {
+    match app
+        .notification()
+        .builder()
+        .title("CtxGuard updated")
+        .body(format!("CtxGuard is now on version {tag}."))
+        .show()
+    {
+        Ok(()) => true,
+        Err(error) => {
+            log::warn!("Could not show installed notification: {error}");
+            false
+        }
+    }
+}
+
 fn notify(app: &AppHandle<Wry>, tag: &str) -> bool {
     match app
         .notification()
@@ -179,6 +233,10 @@ async fn check(app: &AppHandle<Wry>) {
 pub fn start(app: &AppHandle<Wry>) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        // Toast the version an update just installed, once, before the
+        // first release check runs.
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        announce_installed(&app);
         tokio::time::sleep(FIRST_CHECK_DELAY).await;
         loop {
             check(&app).await;
@@ -534,7 +592,11 @@ pub fn install_update(app: &AppHandle<Wry>) {
                 log::warn!("Update: {source} missing after unpack", source = source.display());
                 return false;
             }
-            swap_and_restart(&source, &latest)
+            let swapped = swap_and_restart(&source, &latest);
+            if swapped {
+                mark_installed(&latest);
+            }
+            swapped
         }
         .await;
         INSTALLING.store(false, std::sync::atomic::Ordering::SeqCst);

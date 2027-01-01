@@ -213,6 +213,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ctx-statusline"
+version = "0.1.0"
+dependencies = [
+ "ctx-guard-common",
+]
+
+[[package]]
 name = "ctxwarn"
 version = "0.1.0"
 dependencies = [

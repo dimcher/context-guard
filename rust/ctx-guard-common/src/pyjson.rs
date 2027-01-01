@@ -18,6 +18,7 @@ pub enum Value {
     Dict(Vec<(String, Value)>),
 }
 
+#[derive(Debug)]
 pub enum ParseError {
     Syntax(String),
     Depth(String),

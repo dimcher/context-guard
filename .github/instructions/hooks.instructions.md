@@ -13,9 +13,6 @@ reads one JSON payload on stdin and writes one JSON object on stdout.
 - Python files use the standard library only — no third-party imports.
 - Keep behavior identical to the Rust twin in `rust/`; `tests/test_rust_parity_*`
   checks this. Change both, and add/extend the parity test in the same change.
-  `ctx-statusline` is the one exception: it is Python-only (no compiled
-  binary, and `merge_statusline` skips it when there is no Python), so it
-  has no twin and no parity test.
 - The canonical list of hook files is `scripts/hooks.list` (kept in sync with
   `Formula/context-guard.rb` by `tests/test_hook_list.py`). Adding or removing
   a hook means updating `hooks.list`, the formula, and the installer scripts.
