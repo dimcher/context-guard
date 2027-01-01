@@ -478,6 +478,7 @@ COVERED_BY_RECALL_TESTS = {
     "RECALL_VECTOR_MODEL": (
         "test_recall.TestVectorSettingsAndFetch.test_the_environment_sets_them",
     ),
+    "RECALL_SMART": ("test_recall.TestSmartCue.test_smart_on_skips_prompts_without_a_cue",),
 }
 
 

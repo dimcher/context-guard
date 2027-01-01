@@ -16,6 +16,7 @@ pub struct Config {
     pub tokenizer: String,
     pub project_scope: bool,
     pub vectors: bool,
+    pub smart: bool,
 }
 
 fn int_setting(key: &str, default: i64) -> i64 {
@@ -39,6 +40,7 @@ impl Config {
             tokenizer: text_setting("recall_tokenizer", "unicode61"),
             project_scope: text_setting("recall_scope", "session") == "project",
             vectors: int_setting("recall_vectors", 0) != 0,
+            smart: int_setting("recall_smart", 0) != 0,
         }
     }
 }

@@ -853,6 +853,8 @@ on run argv
   set action to item 2 of argv
   set expectedPath to item 3 of argv
   set appPath to item 4 of argv
+  set focusText to ""
+  if (count of argv) >= 5 then set focusText to item 5 of argv
   if appPath is "" then set appPath to "iTerm2"
   if application appPath is not running then return "no-iterm"
   using terms from application "iTerm2"
@@ -869,7 +871,8 @@ on run argv
             end considering
             if not unchanged then return "screen-changed"
             if action is "send" then
-              tell s to write text "/compact"
+              set commandText to "/compact" & (if focusText is "" then "" else " keep: " & focusText end if)
+              tell s to write text commandText
               return "sent"
             end if
             return "same"
@@ -908,18 +911,19 @@ def expected_screen_file(action, expected):
             os.unlink(path)
 
 
-def run_iterm(tty, action, expected=""):
+def run_iterm(tty, action, expected="", focus=""):
     """Runs one iTerm2 action (read, check or send) for the session on tty.
 
     The tty and the path of the iTerm2 app that owns it go in as argv, never into the script text. The expected screen goes in through a temporary
     file whose path is argv, because a long scrollback would overflow the argument limit. check and send
     compare the live screen with expected in the same AppleScript call, so a key pressed after the screen
     was judged safe makes send return screen-changed instead of appending /compact to the user's prompt.
+    The focus (a `keep:` line for /compact) also travels as argv.
     """
     app_path = iterm_app_path(tty)
     with expected_screen_file(action, expected) as path:
         result = subprocess.run(
-            ["osascript", "-e", ITERM_SCRIPT, tty, action, path, app_path],
+            ["osascript", "-e", ITERM_SCRIPT, tty, action, path, app_path, focus],
             capture_output=True,
             text=True,
             timeout=10,
@@ -1025,8 +1029,44 @@ def notify_macos(title, message):
         pass  # fail-open — never block compaction
 
 
-def send_compact(tty, screen):
-    result = run_terminal(tty, "send", screen).strip()
+def compact_focus(path):
+    """The last user prompt, as a `keep:` focus for /compact, or "" when there is none.
+
+    Topic-aware compaction: the summary keeps what the user was last working
+    on instead of compressing everything equally. First line only, capped,
+    and never a slash command or a tool result.
+    """
+    if not path:
+        return ""
+    for line in reversed(read_tail_lines(path)):
+        entry = parse_entry(line)
+        if entry is None or entry.get("type") != "user":
+            continue
+        message = entry.get("message")
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            text = content
+        elif isinstance(content, list):
+            text = " ".join(
+                block.get("text", "")
+                for block in content
+                if isinstance(block, dict) and block.get("type") == "text"
+            )
+        else:
+            continue
+        first = text.strip().splitlines()[:1]
+        if not first:
+            continue
+        focus = first[0].strip()[:80].rstrip()
+        if focus and not focus.startswith("/"):
+            return focus
+    return ""
+
+
+def send_compact(tty, screen, focus=""):
+    result = run_terminal(tty, "send", screen, focus).strip()
     # Immediate feedback at send time so the user knows idle-compact attempted to act,
     # even if confirmation hasn't completed yet. A second notification with actual
     # savings fires later in record_confirmed() once the compact boundary is detected.
@@ -1038,8 +1078,8 @@ def shadow_mode():
     return os.environ.get("IDLE_COMPACT") == "shadow"
 
 
-def send_or_shadow(tty, screen):
-    return "would-send" if shadow_mode() else send_compact(tty, screen)
+def send_or_shadow(tty, screen, focus=""):
+    return "would-send" if shadow_mode() else send_compact(tty, screen, focus)
 
 
 def log(event):
@@ -1168,6 +1208,8 @@ on run argv
   set ttyName to item 1 of argv
   set action to item 2 of argv
   set expectedPath to item 3 of argv
+  set focusText to ""
+  if (count of argv) >= 4 then set focusText to item 4 of argv
   if application "Terminal" is not running then return "no-terminal-app"
   tell application "Terminal"
     repeat with w in windows
@@ -1181,7 +1223,8 @@ on run argv
           end considering
           if not unchanged then return "screen-changed"
           if action is "send" then
-            do script "/compact" in t
+            set commandText to "/compact" & (if focusText is "" then "" else " keep: " & focusText end if)
+            do script commandText in t
             return "sent"
           end if
           return "same"
@@ -1202,11 +1245,11 @@ end readExpected
 '''
 
 
-def run_terminal_app(tty, action, expected=""):
+def run_terminal_app(tty, action, expected="", focus=""):
     """Runs one Terminal.app action (read, check or send) for the session on tty."""
     with expected_screen_file(action, expected) as path:
         result = subprocess.run(
-            ["osascript", "-e", TERMINAL_APP_SCRIPT, tty, action, path],
+            ["osascript", "-e", TERMINAL_APP_SCRIPT, tty, action, path, focus],
             capture_output=True,
             text=True,
             timeout=10,
@@ -1214,33 +1257,33 @@ def run_terminal_app(tty, action, expected=""):
     return strip_osascript_newline(result.stdout)
 
 
-def type_via_tty(tty):
+def type_via_tty(tty, focus=""):
     """Types /compact straight into the tty device, for terminals with no
     AppleScript API (Ghostty, WezTerm, Alacritty, VS Code, xterm)."""
     try:
         with open(tty, "w", encoding="utf-8") as handle:
-            handle.write("/compact\n")
+            handle.write(f"/compact keep: {focus}\n" if focus else "/compact\n")
             handle.flush()
     except OSError:
         return "send-failed"
     return "sent"
 
 
-def run_terminal(tty, action, expected=""):
+def run_terminal(tty, action, expected="", focus=""):
     """The terminal action for this session's terminal: iTerm2, Terminal.app,
     or a direct tty write for send (read is not possible there)."""
     if terminal_kind() == "terminal-app":
-        return run_terminal_app(tty, action, expected)
-    return run_iterm(tty, action, expected)
+        return run_terminal_app(tty, action, expected, focus)
+    return run_iterm(tty, action, expected, focus)
 
 
-def attempt_compact(tty):
+def attempt_compact(tty, focus=""):
     if terminal_kind() == "tty":
-        return ("sent" if type_via_tty(tty) == "sent" else "send-failed"), {}
+        return ("sent" if type_via_tty(tty, focus) == "sent" else "send-failed"), {}
     screen = run_terminal(tty, "read")
     reason, prompt_line = screen_check(screen)
     if reason is None:
-        return send_or_shadow(tty, screen), {}
+        return send_or_shadow(tty, screen, focus), {}
     details = {"failed_check": reason, "last_prompt_line": prompt_line}
     if reason == "background-work":
         details["busy_match"] = busy_match(screen_tail(screen))
@@ -1252,7 +1295,7 @@ def session_is_gone(session_id, tty, owner):
     return session_left_terminal(tty, owner) or session_has_ended(session_id)
 
 
-def attempt_if_still_there(session_id, tty, owner):
+def attempt_if_still_there(session_id, tty, owner, focus=""):
     if os.name == "nt":
         # No tty/screen to check on Windows: the session file identifies the
         # session, and windows_compact_session types /compact into its terminal.
@@ -1267,7 +1310,7 @@ def attempt_if_still_there(session_id, tty, owner):
     until = active_pause()
     if until is not None:
         return "paused-after-misses", {"until": until}
-    return attempt_compact(tty)
+    return attempt_compact(tty, focus)
 
 
 def compact_when_idle(session_id, path, mtime, tty, outcome_kwargs=None, offset=None, owner=None):
@@ -1278,12 +1321,12 @@ def compact_when_idle(session_id, path, mtime, tty, outcome_kwargs=None, offset=
         _record_worker_outcome(path, outcome_kwargs, compacted=False,
                                decision="activity-during-wait")
         return
-    result, details = attempt_if_still_there(session_id, tty, owner)
+    result, details = attempt_if_still_there(session_id, tty, owner, compact_focus(path))
     # A Windows handle lookup can miss once (window not yet foreground); retry once
     # instead of consuming the whole idle period on a transient no-terminal.
     if os.name == "nt" and result in ("no-terminal", "send-failed"):
         time.sleep(1)
-        result, details = attempt_if_still_there(session_id, tty, owner)
+        result, details = attempt_if_still_there(session_id, tty, owner, compact_focus(path))
     WORKER_COMPACT_SENT["done"] = result == "sent"
     finish_idle(session_id, mtime, SHADOW_STATUS if result == "would-send" else "done",
                 compacted=result == "sent")

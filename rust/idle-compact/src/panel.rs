@@ -47,7 +47,7 @@ fn reply_for(result: &str) -> &str {
 }
 
 fn compact_on_request(tty: &str) -> R<Outcome> {
-    let mut screen = run_iterm(tty, "read", "")?;
+    let mut screen = run_iterm(tty, "read", "", "")?;
     if screen == "no-iterm" || screen == "no-match" {
         return Ok(outcome(&screen));
     }
@@ -56,7 +56,7 @@ fn compact_on_request(tty: &str) -> R<Outcome> {
         // The prompt may not have been drawn yet; one re-read after a beat
         // catches it instead of reporting a phantom "not empty".
         std::thread::sleep(std::time::Duration::from_secs(1));
-        let reread = run_iterm(tty, "read", "")?;
+        let reread = run_iterm(tty, "read", "", "")?;
         if reread != "no-iterm" && reread != "no-match" {
             screen = reread;
             (reason, prompt_line) = screen_check(&screen);
@@ -67,7 +67,7 @@ fn compact_on_request(tty: &str) -> R<Outcome> {
         details.insert("last_prompt_line".into(), json!(prompt_line));
         return Ok((reason.to_string(), details));
     }
-    Ok(outcome(run_iterm(tty, "send", &screen)?.trim()))
+    Ok(outcome(run_iterm(tty, "send", &screen, "")?.trim()))
 }
 
 fn compact_with_timeout(tty: &str) -> R<Outcome> {

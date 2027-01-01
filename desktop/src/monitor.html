@@ -137,6 +137,8 @@
 
  let pollTimer = null;
  let lastData = null;
+ let lastUpdate = null;
+ let updating = false;
  let lastOkAt = 0;
  const compactNotes = {};
  const compactSupported = /Mac|Win/.test(navigator.platform || navigator.userAgent || '');
@@ -443,12 +445,24 @@
 
  function setUpdate(update) {
   const banner = document.getElementById('update');
+  const button = document.getElementById('btn-update');
   if (!update || !update.tag) {
    banner.style.display = 'none';
+   updating = false;
    return;
   }
-  document.getElementById('update-text').innerHTML =
-   'Update available: <b>' + escapeHtml(update.tag) + '</b>';
+  if (updating) {
+   document.getElementById('update-text').textContent = 'Updating…';
+   button.style.display = 'none';
+   banner.style.display = 'flex';
+   return;
+  }
+  let text = 'Update available: <b>' + escapeHtml(update.tag) + '</b>';
+  if (update.current && update.current !== update.tag) {
+   text += ' · you have ' + escapeHtml(update.current);
+  }
+  document.getElementById('update-text').innerHTML = text;
+  button.style.display = '';
   banner.style.display = 'flex';
  }
 
@@ -464,6 +478,7 @@
    setNotice('');
   }
   setUpdate(data.update);
+  lastUpdate = data.update;
   renderSessions(data);
  }
 
@@ -590,8 +605,9 @@
   restart.addEventListener('click', function() { restartDashboard(restart); });
   compactAllButton.addEventListener('click', function() { compactAll(); });
   update.addEventListener('click', function() {
+   updating = true;
+   setUpdate(lastUpdate);
    tauriInvoke('cmd_open_update');
-   showResult('Updating…');
   });
   dashboard.addEventListener('click', function() { runButton(dashboard, 'cmd_open_browser', ''); });
   health.addEventListener('click', function() {

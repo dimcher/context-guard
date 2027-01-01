@@ -35,6 +35,7 @@ A `config.json` value must be a number (not a bool or a string) inside the key's
 - `recall report [--days N]` — recall usage from `log.jsonl` for the last N days (default 7): index runs, chunks, redactions, injections, misses, errors, hit rate, average and estimated tokens injected, and counts per session. The compiled tool has it too.
 - `recall_tokenizer` (`unicode61` or `trigram`) and `recall_scope` (`session` or `project`) take a word, not a number. `set` refuses any other word.
 - `recall_vectors` (0 or 1) turns on meaning search for recall, and `recall_vector_model` (default `minishlab/potion-base-8M`) is the model name. `set` accepts letters, digits and `. _ / -` only. `recall vectors fetch` downloads the model (Python only; needs `pip install model2vec`).
+- `recall_smart` (0 or 1) only searches prompts that look like they reach back into compacted history (past-reference words, quoted terms, file paths, error codes); plain new work skips the search and the vector model load.
 
 ## Presets
 

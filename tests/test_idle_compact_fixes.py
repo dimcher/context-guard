@@ -253,6 +253,43 @@ class TestCompactSessionNow(unittest.TestCase):
             assert outcome in self.mod.PANEL_REPLIES
 
 
+class TestCompactFocus(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with patch.dict(os.environ, {"IDLE_COMPACT": "off"}):
+            cls.mod = load_hook("idle-compact")
+
+    def transcript(self, entries):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = Path(folder, "t.jsonl")
+        path.write_text("".join(json.dumps(e) + "\n" for e in entries))
+        return str(path)
+
+    def test_last_user_prompt_becomes_the_focus(self):
+        path = self.transcript(
+            [
+                {"type": "user", "message": {"content": "fix the cache bug"}},
+                {"type": "assistant", "message": {"content": "on it"}},
+                {
+                    "type": "user",
+                    "message": {"content": [{"type": "text", "text": "now the login page"}]},
+                },
+            ]
+        )
+        assert self.mod.compact_focus(path) == "now the login page"
+
+    def test_slash_commands_and_empty_transcripts_give_no_focus(self):
+        assert self.mod.compact_focus(self.transcript([])) == ""
+        path = self.transcript([{"type": "user", "message": {"content": "/clear"}}])
+        assert self.mod.compact_focus(path) == ""
+
+    def test_focus_is_first_line_and_capped(self):
+        long = "x" * 200 + "\nsecond line"
+        path = self.transcript([{"type": "user", "message": {"content": long}}])
+        assert self.mod.compact_focus(path) == "x" * 80
+
+
 class TestCacheRatioFreshness(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -632,7 +669,7 @@ class TestScreenTravelsThroughAFile(unittest.TestCase):
     def test_the_app_path_is_the_last_argument(self):
         _, seen = self.run_with_stub("read", "")
         assert seen["argv"][6] == "/Apps/iTerm.app"
-        assert len(seen["argv"]) == 7
+        assert len(seen["argv"]) == 8
 
 
 PS_TABLE = """    1     0 ??       /sbin/launchd

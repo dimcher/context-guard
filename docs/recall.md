@@ -34,6 +34,7 @@ If the database cannot be used, the scan position is still saved and the failure
 | `RECALL_TOKENIZER` | `recall_tokenizer` | `unicode61` | `unicode61` or `trigram` | How the index splits text into words. `trigram` makes Chinese, Japanese and Hindi match |
 | `RECALL_SCOPE` | `recall_scope` | `session` | `session` or `project` | `project` also searches the project's other sessions |
 | `RECALL_VECTORS` | `recall_vectors` | 0 | 0 or 1 | `1` adds meaning search to the keyword search (see Vectors; needs `HOOK_TIME_BUDGET_MS` of at least 1600). Needs `pip install model2vec` and a downloaded model |
+| `RECALL_SMART` | `recall_smart` | 0 | 0 or 1 | `1` only searches prompts that look like they reach back into compacted history (past-reference words, a quoted term, a file path or an error code). Plain new work skips the search, and with vectors on it also skips the model load |
 | `RECALL_VECTOR_MODEL` | `recall_vector_model` | `minishlab/potion-base-8M` | a model name: letters, digits and `. _ / -` | The model2vec model used to embed chunks and prompts |
 
 The chain is the usual one: environment variable, then `config.json`, then the default. A value outside its range, or a word that is not one of the choices, is skipped for the next source. `context-guard-config set`, `show` and `reset` work for these keys, and `recall purge` deletes the saved index, `recall search` looks in it by hand and `recall report` shows how it was used. The presets and the dashboard cover only the idle-compact settings, so a preset never changes them.

@@ -308,7 +308,49 @@ pub fn latest_cache_ratio(path: &str) -> R<f64> {
     Ok(0.0)
 }
 
-/// Seconds since the entry's ISO 8601 timestamp, or None when it has none or it does not parse.
+/// The last user prompt, as a `keep:` focus for /compact, or "" when there is none.
+///
+/// Topic-aware compaction: the summary keeps what the user was last working
+/// on instead of compressing everything equally. First line only, capped,
+/// and never a slash command or a tool result.
+pub fn compact_focus(path: &str) -> String {
+    let Ok(lines) = read_tail_lines(path) else {
+        return String::new();
+    };
+    for line in lines.iter().rev() {
+        let Some(entry) = parse_entry(line) else {
+            continue;
+        };
+        if entry.get("type").and_then(Value::as_str) != Some("user") {
+            continue;
+        }
+        let Some(message) = entry.get("message").and_then(Value::as_object) else {
+            continue;
+        };
+        let Some(content) = message.get("content") else {
+            continue;
+        };
+        let text = match content {
+            Value::String(text) => text.clone(),
+            Value::Array(blocks) => blocks
+                .iter()
+                .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+                .filter_map(|block| block.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join(" "),
+            _ => continue,
+        };
+        let Some(first) = text.lines().next() else {
+            continue;
+        };
+        let focus: String = first.trim().chars().take(80).collect();
+        let focus = focus.trim();
+        if !focus.is_empty() && !focus.starts_with('/') {
+            return focus.to_string();
+        }
+    }
+    String::new()
+}
 fn entry_age_seconds(entry: &Map<String, Value>) -> Option<f64> {
     let stamp = entry.get("timestamp")?.as_str()?;
     let epoch = parse_iso_epoch(stamp)?;

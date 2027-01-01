@@ -399,6 +399,41 @@ class TestSettings(RecallCase):
         assert [bool(reply) for reply in replies] == [True, True, True, False]
 
 
+class TestSmartCue(RecallCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = load_hook()
+
+    def test_past_reference_words_are_cues(self):
+        for prompt in (
+            "remember the cache fix",
+            "what did we decide earlier?",
+            "last time we discussed this",
+            "did we fix that bug before?",
+        ):
+            assert self.mod.smart_cue(prompt), prompt
+
+    def test_quoted_terms_paths_and_error_codes_are_cues(self):
+        for prompt in ("check `idle-compact` again", "open hooks/recall", "error EPIPE again"):
+            assert self.mod.smart_cue(prompt), prompt
+
+    def test_plain_new_work_is_not_a_cue(self):
+        for prompt in ("write a function that sorts a list", "fix the login page"):
+            assert not self.mod.smart_cue(prompt), prompt
+
+    def test_smart_on_skips_prompts_without_a_cue(self):
+        env = {"RECALL_ENABLED": "1", "RECALL_SMART": "1"}
+        self.compact_with(NEEDLE, env=env)
+        assert self.prompt("write a function that sorts a list", env=env).stdout == ""
+        cue_prompt = "remember: " + NEEDLE_PROMPT
+        assert "advisory" in self.context_of(self.prompt(cue_prompt, env=env))
+
+    def test_smart_off_searches_every_prompt(self):
+        env = {"RECALL_ENABLED": "1", "RECALL_SMART": "0"}
+        self.compact_with(NEEDLE, env=env)
+        assert "advisory" in self.context_of(self.prompt(NEEDLE_PROMPT, env=env))
+
+
 class TestNoFts5(RecallCase):
     def run_without_fts5(self, available=False):
         hook = load_hook()
@@ -2603,6 +2638,7 @@ class TestModule(unittest.TestCase):
             "recall_tokenizer": "unicode61",
             "recall_scope": "session",
             "recall_vectors": 0,
+            "recall_smart": 0,
             "recall_vector_model": "minishlab/potion-base-8M",
         }
 
