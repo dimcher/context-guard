@@ -1111,9 +1111,7 @@ class TestConfirmation(IdleCompactParity):
                 "compactMetadata": {"trigger": "manual", "preTokens": 90000, "postTokens": 31000},
             }
         )
-        python = self.check_worker(
-            [{"type": "ai-title"}], env={"FAKE_APPEND_ON_SEND": boundary}
-        )
+        python = self.check_worker([{"type": "ai-title"}], env={"FAKE_APPEND_ON_SEND": boundary})
         assert self.results(python) == ["sent", "compact-confirmed"]
         assert outcomes_of(python)[-1]["post_tokens"] == 31000
 

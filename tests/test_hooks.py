@@ -1457,7 +1457,9 @@ class TestIdleCompactConfirmation(IdleCompactWorkerCase):
         }
         self.run_worker(append_on_send=boundary)
         assert self.last_outcome()["post_tokens"] == 31000
-        confirmed = [row for row in self.read_jsonl("log.jsonl") if row.get("result") == "compact-confirmed"]
+        confirmed = [
+            row for row in self.read_jsonl("log.jsonl") if row.get("result") == "compact-confirmed"
+        ]
         assert confirmed[-1]["pre_tokens"] == 90000
         assert confirmed[-1]["post_tokens"] == 31000
 
