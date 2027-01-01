@@ -7,7 +7,9 @@ waits until IDLE_COMPACT_WAIT seconds of idle have passed. The worker gives up i
 it makes one attempt per idle period. Set IDLE_COMPACT=off to disable, IDLE_COMPACT=shadow to run everything
 except the typing (the worker logs would-send instead), IDLE_COMPACT_TOKENS to change the threshold. After a send
 the worker watches the transcript for the compact boundary for IDLE_COMPACT_CONFIRM_SECONDS (default 300); three
-misses in a row pause the hook for 24 hours. Fails open on any error. Does nothing on Windows, which has no iTerm2.
+misses in a row pause the hook for 24 hours. Fails open on any error. On Windows there is no iTerm2
+to type into, so the worker sends /compact through the session's terminal window instead
+(see windows_compact_session).
 """
 import contextlib
 import glob
@@ -815,6 +817,8 @@ def find_terminal():
 
 def session_left_terminal(tty, owner):
     """True when the process that owned the tty at queue time is gone or moved, so a new session or a shell may sit there."""
+    if os.name == "nt":
+        return False  # no tty/ps on Windows; the session file is the identity check
     if owner is None:
         return False
     _, owner_tty = process_info(owner)
@@ -1225,6 +1229,13 @@ def session_is_gone(session_id, tty, owner):
 
 
 def attempt_if_still_there(session_id, tty, owner):
+    if os.name == "nt":
+        # No tty/screen to check on Windows: the session file identifies the
+        # session, and windows_compact_session types /compact into its terminal.
+        until = active_pause()
+        if until is not None:
+            return "paused-after-misses", {"until": until}
+        return windows_compact_session(session_id), {}
     if session_is_gone(session_id, tty, owner):
         return "session-gone", {"owner_pid": owner}
     until = active_pause()
@@ -1463,8 +1474,13 @@ def queue_compact(payload, outcome_kwargs=None):
     path = payload["transcript_path"]
     mtime = transcript_mtime(path)
     offset = os.path.getsize(path)
-    tty, owner = find_terminal()
-    if not tty:
+    if os.name == "nt":
+        # No tty/ps on Windows: the worker identifies the session by id and
+        # finds its terminal window itself (windows_terminal_handle).
+        tty, owner = "", None
+    else:
+        tty, owner = find_terminal()
+    if not tty and os.name != "nt":
         log({"result": "no-tty"})
         _record_worker_outcome(path, outcome_kwargs, compacted=False, decision="no-tty")
     elif not claim_idle(session_id, mtime, path):
@@ -2052,7 +2068,7 @@ def run_compact_session(args):
 def main():
     if sys.argv[1:2] == ["--compact-session"]:
         run_compact_session(sys.argv[2:3])
-    if os.environ.get("IDLE_COMPACT") == "off" or os.name == "nt":
+    if os.environ.get("IDLE_COMPACT") == "off":
         return
     try:
         if sys.argv[1:2] == ["--worker"]:

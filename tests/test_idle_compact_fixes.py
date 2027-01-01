@@ -287,6 +287,64 @@ class TestWindowsCompactSession(unittest.TestCase):
         assert result == "send-failed"
 
 
+class TestWindowsIdleCompact(unittest.TestCase):
+    """Regression: main() used to return early on Windows, so the idle path
+    never queued a worker and the 60k/120k thresholds never fired."""
+
+    @classmethod
+    def setUpClass(cls):
+        with patch.dict(os.environ, {"IDLE_COMPACT": "off"}):
+            cls.mod = load_hook("idle-compact")
+
+    def test_main_does_not_bail_on_windows(self):
+        import io
+
+        class FakeStdin:
+            buffer = io.BytesIO(b"{}")
+
+        with (
+            patch.object(self.mod.os, "name", "nt"),
+            patch.object(sys, "argv", ["idle-compact"]),
+            patch.object(sys, "stdin", FakeStdin()),
+            patch.object(self.mod, "run") as run,
+            patch.object(self.mod, "log"),
+        ):
+            self.mod.os.environ.pop("IDLE_COMPACT", None)
+            self.mod.main()
+        run.assert_called_once()
+
+    def test_attempt_on_windows_uses_the_session_terminal(self):
+        with (
+            patch.object(self.mod.os, "name", "nt"),
+            patch.object(self.mod, "windows_compact_session", return_value="sent") as send,
+            patch.object(self.mod, "session_is_gone", side_effect=AssertionError("tty check on Windows")),
+            patch.object(self.mod, "attempt_compact", side_effect=AssertionError("iTerm on Windows")),
+            patch.object(self.mod, "active_pause", return_value=None),
+        ):
+            result, details = self.mod.attempt_if_still_there("abc", "", None)
+        assert result == "sent"
+        assert details == {}
+        send.assert_called_once_with("abc")
+
+    def test_queue_on_windows_needs_no_tty(self):
+        with (
+            patch.object(self.mod.os, "name", "nt"),
+            patch.object(self.mod, "find_terminal", side_effect=AssertionError("ps on Windows")),
+            patch.object(self.mod, "claim_idle", return_value=True),
+            patch.object(self.mod, "spawn_worker") as spawn,
+            patch.object(self.mod, "log"),
+        ):
+            self.mod.queue_compact({"session_id": "abc", "transcript_path": __file__})
+        assert spawn.call_args[0][3] == ""  # tty: worker finds the window itself
+
+    def test_session_left_terminal_on_windows_is_false_without_ps(self):
+        with (
+            patch.object(self.mod.os, "name", "nt"),
+            patch.object(self.mod, "process_info", side_effect=AssertionError("ps on Windows")),
+        ):
+            assert self.mod.session_left_terminal("", 4242) is False
+
+
 class TestSessionBaseTokens(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
