@@ -2,12 +2,13 @@
 use crate::pyfmt::{io_text, truthy, R};
 use ctx_guard_common::usage::cache_creation_counts;
 pub use ctx_guard_common::usage::{cache_hit_ratio, usage_total, Entry};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::sync::OnceLock;
 
 pub const TAIL_BYTES: u64 = 2_000_000;
+const CACHE_TTL_SECONDS: u64 = 300; // the 5-minute prompt cache: older than this, the ratio is stale
 const CACHE_TTL_SCAN_USAGES: usize = 20;
 
 fn tail_bytes(path: &str) -> std::io::Result<Vec<u8>> {
@@ -293,10 +294,93 @@ pub fn latest_cache_ratio(path: &str) -> R<f64> {
         }
         let ratio = cache_hit_ratio(&entry);
         if ratio > 0.0 {
+            // A ratio from a call older than the cache TTL is stale: the
+            // cache has expired, so compacting loses nothing. Only a fresh
+            // ratio can veto. Entries without a timestamp count as fresh.
+            if let Some(age) = entry_age_seconds(&entry) {
+                if age > CACHE_TTL_SECONDS as f64 {
+                    return Ok(0.0);
+                }
+            }
             return Ok(ratio);
         }
     }
     Ok(0.0)
+}
+
+/// Seconds since the entry's ISO 8601 timestamp, or None when it has none or it does not parse.
+fn entry_age_seconds(entry: &Map<String, Value>) -> Option<f64> {
+    let stamp = entry.get("timestamp")?.as_str()?;
+    let epoch = parse_iso_epoch(stamp)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs_f64();
+    Some(now - epoch)
+}
+
+/// Epoch seconds for `YYYY-MM-DDTHH:MM:SS` with an optional fractional part and
+/// `Z` or `±HH:MM` offset; None for anything else.
+fn parse_iso_epoch(stamp: &str) -> Option<f64> {
+    let bytes = stamp.as_bytes();
+    if bytes.len() < 19 || bytes[4] != b'-' || bytes[7] != b'-' || bytes[10] != b'T' {
+        return None;
+    }
+    let num =
+        |start: usize, len: usize| -> Option<i64> { stamp.get(start..start + len)?.parse().ok() };
+    let (year, month, day) = (num(0, 4)?, num(5, 2)?, num(8, 2)?);
+    let (hour, minute, second) = (num(11, 2)?, num(14, 2)?, num(17, 2)?);
+    if !(1..=12).contains(&month) || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 60
+    {
+        return None;
+    }
+    let mut rest = &stamp[19..];
+    let mut fraction = 0.0;
+    if let Some(after) = rest.strip_prefix('.') {
+        let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+        if digits.is_empty() {
+            return None;
+        }
+        fraction = format!(".{digits}").parse().ok()?;
+        rest = &after[digits.len()..];
+    }
+    let mut offset = 0.0;
+    if let Some(after) = rest.strip_prefix('Z') {
+        if !after.is_empty() {
+            return None;
+        }
+    } else if rest.len() >= 6
+        && (rest.starts_with('+') || rest.starts_with('-'))
+        && rest.as_bytes()[3] == b':'
+    {
+        let sign = if rest.starts_with('-') { -1.0 } else { 1.0 };
+        let (oh, om) = (
+            rest[1..3].parse::<f64>().ok()?,
+            rest[4..6].parse::<f64>().ok()?,
+        );
+        if oh > 23.0 || om > 59.0 || !rest[6..].is_empty() {
+            return None;
+        }
+        offset = sign * (oh * 3600.0 + om * 60.0);
+    } else {
+        return None;
+    }
+    // Days from civil (Howard Hinnant's algorithm), then seconds of day.
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    Some(
+        days as f64 * 86400.0
+            + hour as f64 * 3600.0
+            + minute as f64 * 60.0
+            + second as f64
+            + fraction
+            - offset,
+    )
 }
 
 pub fn count_post_boundary_turns(path: &str) -> R<(i64, bool)> {

@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime, timezone
 
 # Import shared config resolution from ctx_guard_config module.
 # Fail-open: if the module is missing or broken, fall back to inline defaults
@@ -78,6 +79,7 @@ CEILING_MARGIN_TOKENS = 20000
 DEFAULT_MIN_GAIN = 40000
 AUTOCOMPACT_BUFFER_TOKENS = 32000
 LONG_CACHE_WAIT_SECONDS = 3000
+CACHE_TTL_SECONDS = 300  # the 5-minute prompt cache: older than this, the ratio is stale
 CACHE_TTL_SCAN_USAGES = 20
 
 
@@ -424,6 +426,20 @@ def gain_is_too_small(path, tokens, ceiling=None):
     return True
 
 
+def entry_age_seconds(entry):
+    """Seconds since the entry's timestamp, or None when it has none or it does not parse."""
+    stamp = entry.get("timestamp")
+    if not isinstance(stamp, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return time.time() - parsed.timestamp()
+
+
 def latest_cache_ratio(path):
     for line in reversed(read_tail_lines(path)):
         entry = parse_entry(line)
@@ -433,6 +449,12 @@ def latest_cache_ratio(path):
             return 0.0
         ratio = cache_hit_ratio(entry)
         if ratio > 0:
+            # A ratio from a call older than the cache TTL is stale: the
+            # cache has expired, so compacting loses nothing. Only a fresh
+            # ratio can veto. Entries without a timestamp count as fresh.
+            age = entry_age_seconds(entry)
+            if age is not None and age > CACHE_TTL_SECONDS:
+                return 0.0
             return ratio
     return 0.0
 
@@ -966,6 +988,8 @@ def last_prompt_line(lines):
 
 
 def screen_unsafe_reason(lines):
+    if not any(line.strip().startswith(PROMPT_CHAR) for line in lines):
+        return "no-prompt"
     if not prompt_is_empty(lines):
         return "prompt-not-empty"
     if has_dialog(lines):
@@ -1821,6 +1845,7 @@ PANEL_REPLIES = {
     "no-match": "Could not find this session's terminal tab",
     "screen-changed": "The screen changed, so nothing was typed. Try again",
     "prompt-not-empty": "Not sent: the prompt shows text or a suggestion (turn off prompt suggestions in /config)",
+    "no-prompt": "Not sent: no prompt on screen yet (session still working)",
     "dialog": "Not sent: a question or dialog is open",
     "background-work": "Not sent: the session is still working",
     "send-failed": "Could not type /compact into the terminal",
@@ -1996,6 +2021,13 @@ def compact_on_request(tty):
     if screen in ("no-iterm", "no-match", "no-terminal-app"):
         return screen, {}
     reason, prompt_line = screen_check(screen)
+    if reason == "no-prompt":
+        # The prompt may not have been drawn yet; one re-read after a beat
+        # catches it instead of reporting a phantom "not empty".
+        time.sleep(1)
+        screen = run_terminal(tty, "read")
+        if screen not in ("no-iterm", "no-match", "no-terminal-app"):
+            reason, prompt_line = screen_check(screen)
     if reason is not None:
         return reason, {"last_prompt_line": prompt_line}
     return run_terminal(tty, "send", screen).strip(), {}

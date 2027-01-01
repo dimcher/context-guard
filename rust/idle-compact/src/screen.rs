@@ -299,6 +299,12 @@ fn last_prompt_line(lines: &[String]) -> String {
 }
 
 fn screen_unsafe_reason(lines: &[String]) -> Option<&'static str> {
+    if !lines
+        .iter()
+        .any(|line| strip(line).starts_with(PROMPT_CHAR))
+    {
+        return Some("no-prompt");
+    }
     if !prompt_is_empty(lines) {
         return Some("prompt-not-empty");
     }

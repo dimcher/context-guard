@@ -222,6 +222,18 @@ class TestCompactSessionNow(unittest.TestCase):
         assert self.mod.elapsed_seconds("02:03:04") == 7384
         assert self.mod.elapsed_seconds("5-02:03:04") == 5 * 86400 + 7384
 
+    def test_no_prompt_line_is_reread_once_then_sent(self):
+        folder = self.sessions_dir(self.session(4204))
+        result, run_iterm, _ = self.run_now(folder, ["working…\n", "❯ \n", "sent"])
+        assert result == "sent"
+        assert run_iterm.call_count == 3
+
+    def test_no_prompt_line_twice_reports_no_prompt(self):
+        folder = self.sessions_dir(self.session(4204))
+        result, run_iterm, _ = self.run_now(folder, ["working…\n", "still working…\n"])
+        assert result == "no-prompt"
+        assert run_iterm.call_count == 2
+
     def test_every_outcome_has_a_plain_reply(self):
         outcomes = (
             "sent",
@@ -231,8 +243,47 @@ class TestCompactSessionNow(unittest.TestCase):
             "no-match",
             "iterm-timeout",
         )
-        for outcome in (*outcomes, "prompt-not-empty", "background-work", "send-failed"):
+        for outcome in (
+            *outcomes,
+            "prompt-not-empty",
+            "no-prompt",
+            "background-work",
+            "send-failed",
+        ):
             assert outcome in self.mod.PANEL_REPLIES
+
+
+class TestCacheRatioFreshness(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with patch.dict(os.environ, {"IDLE_COMPACT": "off"}):
+            cls.mod = load_hook("idle-compact")
+
+    def transcript_with_cache_hit(self, timestamp=None):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = Path(folder, "transcript.jsonl")
+        entry = {
+            "type": "assistant",
+            "message": {
+                "model": "claude-opus-4-8",
+                "usage": {"input_tokens": 1000, "cache_read_input_tokens": 99000},
+            },
+        }
+        if timestamp is not None:
+            entry["timestamp"] = timestamp
+        path.write_text(json.dumps(entry) + "\n")
+        return str(path)
+
+    def test_fresh_transcript_keeps_its_cache_ratio(self):
+        assert self.mod.latest_cache_ratio(self.transcript_with_cache_hit()) > 0.9
+
+    def test_stale_timestamp_reads_as_no_cache(self):
+        from datetime import datetime, timedelta, timezone
+
+        stale = datetime.now(timezone.utc) - timedelta(seconds=self.mod.CACHE_TTL_SECONDS + 60)
+        path = self.transcript_with_cache_hit(stale.isoformat())
+        assert self.mod.latest_cache_ratio(path) == 0.0
 
 
 @unittest.skipIf(os.name != "nt", "the terminal-window path is Windows only")
