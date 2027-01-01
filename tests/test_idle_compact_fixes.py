@@ -317,8 +317,12 @@ class TestWindowsIdleCompact(unittest.TestCase):
         with (
             patch.object(self.mod.os, "name", "nt"),
             patch.object(self.mod, "windows_compact_session", return_value="sent") as send,
-            patch.object(self.mod, "session_is_gone", side_effect=AssertionError("tty check on Windows")),
-            patch.object(self.mod, "attempt_compact", side_effect=AssertionError("iTerm on Windows")),
+            patch.object(
+                self.mod, "session_is_gone", side_effect=AssertionError("tty check on Windows")
+            ),
+            patch.object(
+                self.mod, "attempt_compact", side_effect=AssertionError("iTerm on Windows")
+            ),
             patch.object(self.mod, "active_pause", return_value=None),
         ):
             result, details = self.mod.attempt_if_still_there("abc", "", None)
@@ -348,7 +352,9 @@ class TestWindowsIdleCompact(unittest.TestCase):
         with (
             patch.object(self.mod.os, "name", "nt"),
             patch.dict(self.mod.os.environ, {"IDLE_COMPACT": "shadow"}),
-            patch.object(self.mod, "windows_compact_session", side_effect=AssertionError("typed in shadow")),
+            patch.object(
+                self.mod, "windows_compact_session", side_effect=AssertionError("typed in shadow")
+            ),
         ):
             result, _ = self.mod.attempt_if_still_there("abc", "", None)
         assert result == "would-send"
@@ -364,18 +370,30 @@ class TestWindowsIdleCompact(unittest.TestCase):
 
     def test_windows_session_pid_falls_back_to_newest_mention(self):
         files = [
-            {"pid": 111, "sessionId": "other", "startedAt": 1_000_000_000_000,
-             "formerNames": [{"sessionId": "abc"}]},
-            {"pid": 222, "sessionId": "other", "startedAt": 3_000_000_000_000,
-             "formerNames": [{"sessionId": "abc"}]},
+            {
+                "pid": 111,
+                "sessionId": "other",
+                "startedAt": 1_000_000_000_000,
+                "formerNames": [{"sessionId": "abc"}],
+            },
+            {
+                "pid": 222,
+                "sessionId": "other",
+                "startedAt": 3_000_000_000_000,
+                "formerNames": [{"sessionId": "abc"}],
+            },
         ]
         with patch.object(self.mod, "session_files", return_value=files):
             assert self.mod.windows_session_pid("abc") == 222
 
     def test_powershell_exe_prefers_powershell_then_pwsh(self):
-        with patch("shutil.which", side_effect=lambda name: "/x/" + name if name == "powershell" else None):
+        with patch(
+            "shutil.which", side_effect=lambda name: "/x/" + name if name == "powershell" else None
+        ):
             assert self.mod.powershell_exe() == "powershell"
-        with patch("shutil.which", side_effect=lambda name: "/x/" + name if name == "pwsh" else None):
+        with patch(
+            "shutil.which", side_effect=lambda name: "/x/" + name if name == "pwsh" else None
+        ):
             assert self.mod.powershell_exe() == "pwsh"
 
     def test_live_files_on_windows_uses_session_file_not_ps(self):
@@ -408,7 +426,9 @@ class TestWindowsIdleCompact(unittest.TestCase):
     def test_active_prompt_below_ceiling_queues_nothing(self):
         with (
             patch.object(self.mod, "context_tokens", return_value=10_000),
-            patch.object(self.mod, "queue_compact", side_effect=AssertionError("queued below ceiling")),
+            patch.object(
+                self.mod, "queue_compact", side_effect=AssertionError("queued below ceiling")
+            ),
             patch.object(self.mod, "log"),
             patch.object(self.mod, "close_lost_outcomes"),
             patch.object(self.mod, "measure_regret"),

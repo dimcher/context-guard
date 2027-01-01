@@ -48,7 +48,7 @@ pub struct Spec {
     pub timeout: u32,
 }
 
-pub const HOOK_SPECS: [Spec; 9] = [
+pub const HOOK_SPECS: [Spec; 10] = [
     spec("PreToolUse", Some("Bash|Read"), "context-guard", 30),
     spec("PostToolUse", Some("Bash"), "bash-budget", 15),
     spec("PostToolUse", Some("mcp__.*"), "output-budget", 15),
@@ -56,6 +56,7 @@ pub const HOOK_SPECS: [Spec; 9] = [
     spec("UserPromptSubmit", None, "ctxwarn", 15),
     spec("UserPromptSubmit", None, "ctx-status", 10),
     spec("UserPromptSubmit", None, "recall", 10),
+    spec("UserPromptSubmit", None, "idle-compact", 15),
     spec("Notification", Some("idle_prompt"), "idle-compact", 15),
     spec("Stop", None, "session-snapshot", 10),
 ];
