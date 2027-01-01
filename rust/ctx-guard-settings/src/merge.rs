@@ -278,7 +278,7 @@ mod tests {
     }
 
     fn merged(text: &str) -> Value {
-        let mut settings = parse(text).ok().expect("parses");
+        let mut settings = parse(text).expect("parses");
         merge_hooks(&mut settings, &wiring());
         settings
     }
