@@ -12,6 +12,35 @@ fn window_open(state: &State, prompts: i64) -> bool {
     state.since_compact().is_some_and(|since| since < prompts)
 }
 
+/// Past-reference cues for `recall_smart`: words that reach back into compacted
+/// history, plus a quoted term, a file path or an error string.
+fn smart_cue(prompt: &str) -> bool {
+    let lower = prompt.to_lowercase();
+    const WORDS: &[&str] = &[
+        "remember", "earlier", "before", "last time", "previously", "previous",
+        "beforehand", "again", "as before", "did we", "what did we", "last session",
+        "previous session", "after the compact", "before the compact",
+    ];
+    if WORDS.iter().any(|word| lower.contains(word)) {
+        return true;
+    }
+    if lower.contains("we fixed") || lower.contains("we discussed") || lower.contains("we decided")
+        || lower.contains("we tried") || lower.contains("we changed") || lower.contains("we used")
+        || lower.contains("we looked") || lower.contains("we found")
+    {
+        return true;
+    }
+    if prompt.contains('`') && prompt.matches('`').count() >= 2 {
+        return true;
+    }
+    // A file path or an error string: a dotted extension or an ALL_CAPS token.
+    prompt.split_whitespace().any(|token| {
+        let clean = token.trim_matches(|c: char| c.is_ascii_punctuation());
+        clean.contains('.') && clean.rsplit('.').next().is_some_and(|ext| !ext.is_empty() && ext.len() <= 5 && ext.chars().all(|c| c.is_ascii_alphanumeric()))
+            || clean.len() >= 4 && clean.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+    })
+}
+
 fn run_query(
     event: &Event,
     prompt: &str,
@@ -113,6 +142,10 @@ pub fn lookup_in_window(
         return (None, state);
     };
     if !window_open(&state, config.prompts) {
+        return (None, state);
+    }
+    if config.smart && !smart_cue(prompt) {
+        count_prompt(&mut state);
         return (None, state);
     }
     let project = scope_project(&state, config);

@@ -62,7 +62,7 @@ pub const PROJECT_KEY_MAP: [(&str, &str); 2] = [
     ("idle_compact_ceiling", "ceiling"),
 ];
 
-pub const DEFAULTS: [(&str, ConfigValue); 12] = [
+pub const DEFAULTS: [(&str, ConfigValue); 13] = [
     ("idle_compact_tokens", ConfigValue::Int(60000)),
     ("idle_compact_ceiling", ConfigValue::Int(120000)),
     ("idle_compact_cache_ratio", ConfigValue::Float(0.85)),
@@ -74,13 +74,14 @@ pub const DEFAULTS: [(&str, ConfigValue); 12] = [
     ("recall_tokenizer", ConfigValue::Text("unicode61")),
     ("recall_scope", ConfigValue::Text("session")),
     ("recall_vectors", ConfigValue::Int(0)),
+    ("recall_smart", ConfigValue::Int(0)),
     (
         "recall_vector_model",
         ConfigValue::Text("minishlab/potion-base-8M"),
     ),
 ];
 
-pub const ENV_MAP: [(&str, &str); 12] = [
+pub const ENV_MAP: [(&str, &str); 13] = [
     ("idle_compact_tokens", "IDLE_COMPACT_TOKENS"),
     ("idle_compact_ceiling", "IDLE_COMPACT_CEILING"),
     ("idle_compact_cache_ratio", "IDLE_COMPACT_CACHE_RATIO"),
@@ -92,10 +93,11 @@ pub const ENV_MAP: [(&str, &str); 12] = [
     ("recall_tokenizer", "RECALL_TOKENIZER"),
     ("recall_scope", "RECALL_SCOPE"),
     ("recall_vectors", "RECALL_VECTORS"),
+    ("recall_smart", "RECALL_SMART"),
     ("recall_vector_model", "RECALL_VECTOR_MODEL"),
 ];
 
-pub const TYPES: [(&str, ValueType); 12] = [
+pub const TYPES: [(&str, ValueType); 13] = [
     ("idle_compact_tokens", ValueType::Int),
     ("idle_compact_ceiling", ValueType::Int),
     ("idle_compact_cache_ratio", ValueType::Float),
@@ -107,6 +109,7 @@ pub const TYPES: [(&str, ValueType); 12] = [
     ("recall_tokenizer", ValueType::Choice),
     ("recall_scope", ValueType::Choice),
     ("recall_vectors", ValueType::Int),
+    ("recall_smart", ValueType::Int),
     ("recall_vector_model", ValueType::Text),
 ];
 
@@ -116,7 +119,7 @@ pub const CHOICES: [(&str, &[&str]); 2] = [
     ("recall_scope", &["session", "project"]),
 ];
 
-pub const VALIDATION: [(&str, f64, f64); 9] = [
+pub const VALIDATION: [(&str, f64, f64); 10] = [
     ("idle_compact_tokens", 10000.0, 200000.0),
     ("idle_compact_ceiling", 20000.0, 500000.0),
     ("idle_compact_cache_ratio", 0.0, 1.0),
@@ -126,6 +129,7 @@ pub const VALIDATION: [(&str, f64, f64); 9] = [
     ("recall_max_snippets", 1.0, 5.0),
     ("recall_max_chars", 500.0, 20000.0),
     ("recall_vectors", 0.0, 1.0),
+    ("recall_smart", 0.0, 1.0),
 ];
 
 /// True for a model name: letters, digits and . _ / - only, and not empty.

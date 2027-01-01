@@ -46,6 +46,7 @@ RECALL_DEFAULTS = {
     "recall_tokenizer": "unicode61",
     "recall_scope": "session",
     "recall_vectors": 0,
+    "recall_smart": 0,
     "recall_vector_model": "minishlab/potion-base-8M",
 }
 """The recall hook's keys: a switch (0 or 1), the prompts after a compact that may get excerpts, the caps on one prompt's excerpts, the FTS5 tokenizer, the search scope, the vectors switch and the vector model name."""
@@ -74,6 +75,7 @@ ENV_MAP = {
     "recall_tokenizer": "RECALL_TOKENIZER",
     "recall_scope": "RECALL_SCOPE",
     "recall_vectors": "RECALL_VECTORS",
+    "recall_smart": "RECALL_SMART",
     "recall_vector_model": "RECALL_VECTOR_MODEL",
 }
 
@@ -89,6 +91,7 @@ TYPES = {
     "recall_tokenizer": str,
     "recall_scope": str,
     "recall_vectors": int,
+    "recall_smart": int,
     "recall_vector_model": str,
 }
 
@@ -102,6 +105,7 @@ VALIDATION = {
     "recall_max_snippets": {"min": 1, "max": 5},
     "recall_max_chars": {"min": 500, "max": 20000},
     "recall_vectors": {"min": 0, "max": 1},
+    "recall_smart": {"min": 0, "max": 1},
 }
 
 PRESETS = {

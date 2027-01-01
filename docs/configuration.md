@@ -86,6 +86,7 @@ Existing `config.json` is never overwritten on upgrade. Non-interactive installs
 | `RECALL_TOKENIZER` | `recall_tokenizer` | unicode61 | How recall splits text into words: `unicode61` or `trigram` (`trigram` makes Chinese, Japanese and Hindi match) |
 | `RECALL_SCOPE` | `recall_scope` | session | `session`, or `project` to also search the project's other sessions |
 | `RECALL_VECTORS` | `recall_vectors` | 0 | `1` adds meaning search to recall. Needs `pip install model2vec` and `context-guard-config recall vectors fetch`; without them recall stays keyword-only |
+| `RECALL_SMART` | `recall_smart` | 0 | `1` only searches prompts that look like they reach back into compacted history (past-reference words, quoted terms, file paths, error codes); plain new work skips the search and the vector model load |
 | `RECALL_VECTOR_MODEL` | `recall_vector_model` | minishlab/potion-base-8M | The model2vec model recall uses when vectors are on |
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | — | *(Claude Code's)* | Read by idle-compact to keep the ceiling below Claude Code's own compact point |
 | `IDLE_COMPACT` | — | *(unset)* | `off` disables idle-compact. `shadow` runs everything except the typing: the worker logs `would-send` instead of typing `/compact` |

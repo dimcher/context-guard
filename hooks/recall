@@ -45,6 +45,19 @@ RETRY_AFTER_PROMPTS = 5
 MAX_PENDING = 20
 MAX_ATTEMPTS = 3
 SESSION_KEY_UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
+# Past-reference cues for `recall_smart`: words that reach back into compacted
+# history, plus a quoted term, a file path or an error string.
+SMART_CUES = re.compile(
+    r"(?i)\b(remember|earlier|before|last time|previously|previous|beforehand|"
+    r"we (?:fixed|discussed|decided|tried|changed|used|looked|found)|"
+    r"that (?:bug|fix|error|decision|change|issue)|the (?:fix|bug|error|decision) (?:for|from|we|i)|"
+    r"again|as before|did we|what did we|last session|previous session|"
+    r"after (?:the )?compact|before (?:the )?compact)\b"
+    r"|`[^`]+`|\b[\w./-]+\.(?:py|rs|ts|js|json|md|sh|toml|yml|yaml)\b|\b[\w-]+/[\w./-]*"
+)
+# An error code is all caps, so this one stays case-sensitive: with (?i) it
+# would match every word in the prompt.
+ERROR_CODE = re.compile(r"\b[A-Z][A-Z0-9_]{3,}\b")
 SESSION_KEY_MAX_CHARS = 64
 PRIVATE_FILE = 0o600
 
@@ -589,9 +602,21 @@ def scope_project(state, config):
     return state_project(state) or None
 
 
+def smart_cue(prompt):
+    """True when the prompt looks like it reaches back into compacted history.
+
+    With `recall_smart` on, only such prompts run a lookup: past-reference
+    words, a quoted term, a file path or an error string. Plain new work
+    skips the search (and the vector model load) entirely.
+    """
+    return bool(SMART_CUES.search(prompt) or ERROR_CODE.search(prompt))
+
+
 def will_search(event, state, config):
     """True when this prompt will run a lookup: the window is open and the prompt is text."""
-    return window_open(state, config["recall_prompts"]) and isinstance(event.get("prompt"), str)
+    if not window_open(state, config["recall_prompts"]) or not isinstance(event.get("prompt"), str):
+        return False
+    return not config.get("recall_smart") or smart_cue(event["prompt"])
 
 
 def lookup_in_window(event, state, config, ranker=None):
@@ -599,6 +624,8 @@ def lookup_in_window(event, state, config, ranker=None):
     prompt = event.get("prompt")
     if not window_open(state, config["recall_prompts"]) or not isinstance(prompt, str):
         return None, state
+    if config.get("recall_smart") and not smart_cue(prompt):
+        return None, count_prompt(state)
     project = scope_project(state, config)
     text = injection_for(event["session_id"], prompt, config, project, ranker)
     return text, count_prompt(state)
