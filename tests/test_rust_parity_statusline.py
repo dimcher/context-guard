@@ -15,14 +15,25 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from rust_parity import HOOKS_DIR, base_env, binary_path, same_line_ends, skip_without
+from rust_parity import (
+    HOOKS_DIR,
+    base_env,
+    binary_path,
+    same_line_ends,
+    skip_without,
+    utf8_python_env,
+)
 
 BINARY = "ctx-statusline"
 
 
-def run(command, home, stdin):
+def run(command, home, stdin, env=None):
     result = subprocess.run(
-        command, input=stdin, capture_output=True, env=base_env(home), timeout=30
+        command,
+        input=stdin,
+        capture_output=True,
+        env=env or base_env(home),
+        timeout=30,
     )
     return result.returncode, same_line_ends(result.stdout).decode()
 
@@ -43,7 +54,10 @@ class StatuslineParity(unittest.TestCase):
 
     def both(self, payload):
         stdin = encoded(payload)
-        python = run([sys.executable, str(HOOKS_DIR / BINARY)], self.home, stdin)
+        # Windows Python writes stdout in the ANSI code page, so `·` would
+        # come back as cp1252 byte 0xB7 instead of UTF-8.
+        python_env = {**base_env(self.home), **utf8_python_env()}
+        python = run([sys.executable, str(HOOKS_DIR / BINARY)], self.home, stdin, python_env)
         rust = run([str(binary_path(BINARY))], self.home, stdin)
         return python, rust
 
