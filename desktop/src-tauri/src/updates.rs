@@ -24,6 +24,14 @@ static AVAILABLE: Mutex<Option<String>> = Mutex::new(None);
 /// Guards against two clicks spawning two downloads and two swap helpers.
 static INSTALLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Set when the last install attempt failed, so the panel can restore the
+/// Update button instead of sitting on "Updating…" until the next check.
+static UPDATE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn update_failed() -> bool {
+    UPDATE_FAILED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 pub fn available() -> Option<String> {
     AVAILABLE.lock().ok().and_then(|slot| slot.clone())
 }
@@ -220,6 +228,7 @@ async fn check(app: &AppHandle<Wry>) {
         return;
     }
     let first_time = !already_notified(&tag);
+    UPDATE_FAILED.store(false, std::sync::atomic::Ordering::SeqCst);
     set_available(Some(tag.clone()));
     crate::tray::refresh_menu(app);
     if first_time && notify(app, &tag) {
@@ -601,9 +610,11 @@ pub fn install_update(app: &AppHandle<Wry>) {
         .await;
         INSTALLING.store(false, std::sync::atomic::Ordering::SeqCst);
         if installed {
+            UPDATE_FAILED.store(false, std::sync::atomic::Ordering::SeqCst);
             set_available(None);
             crate::tray::refresh_menu(&app);
         } else {
+            UPDATE_FAILED.store(true, std::sync::atomic::Ordering::SeqCst);
             open_release_page();
         }
     });

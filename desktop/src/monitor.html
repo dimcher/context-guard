@@ -451,15 +451,25 @@
    updating = false;
    return;
   }
+  if (update.failed) {
+   updating = false;
+   document.getElementById('update-text').textContent = 'Update failed — try again';
+   button.style.display = '';
+   banner.style.display = 'flex';
+   return;
+  }
   if (updating) {
-   document.getElementById('update-text').textContent = 'Updating…';
+   document.getElementById('update-text').innerHTML =
+    'Updating to <b>' + escapeHtml(update.tag) + '</b>…';
    button.style.display = 'none';
    banner.style.display = 'flex';
    return;
   }
   let text = 'Update available: <b>' + escapeHtml(update.tag) + '</b>';
-  if (update.current && update.current !== update.tag) {
+  if (update.current && /^v?\d+\.\d+\.\d+$/.test(update.current) && update.current !== update.tag) {
    text += ' · you have ' + escapeHtml(update.current);
+  } else if (update.current && !/^v?\d+\.\d+\.\d+$/.test(update.current)) {
+   text += ' · untagged build';
   }
   document.getElementById('update-text').innerHTML = text;
   button.style.display = '';

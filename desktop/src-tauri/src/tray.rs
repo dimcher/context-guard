@@ -907,6 +907,7 @@ pub async fn cmd_panel_data() -> Result<serde_json::Value, String> {
         Some(tag) => serde_json::json!({
             "tag": tag,
             "current": crate::updates::current_version(),
+            "failed": crate::updates::update_failed(),
             "url": format!("https://github.com/dimcher/context-guard/releases/tag/{tag}"),
         }),
         None => serde_json::Value::Null,
