@@ -78,7 +78,7 @@
   "screen": [
    "nothing here"
   ],
-  "expected": "prompt-not-empty"
+  "expected": "no-prompt"
  },
  {
   "name": "permission dialog with the cursor on an option",

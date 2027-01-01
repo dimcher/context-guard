@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 
 const SENT: &str = "sent";
 
-const REPLIES: [(&str, &str); 10] = [
+const REPLIES: [(&str, &str); 11] = [
     ("sent", "Sent /compact"),
     ("no-terminal", "This session is not open in a terminal"),
     (
@@ -24,6 +24,10 @@ const REPLIES: [(&str, &str); 10] = [
     (
         "prompt-not-empty",
         "Not sent: the prompt shows text or a suggestion (turn off prompt suggestions in /config)",
+    ),
+    (
+        "no-prompt",
+        "Not sent: no prompt on screen yet (session still working)",
     ),
     ("dialog", "Not sent: a question or dialog is open"),
     ("background-work", "Not sent: the session is still working"),
@@ -43,11 +47,21 @@ fn reply_for(result: &str) -> &str {
 }
 
 fn compact_on_request(tty: &str) -> R<Outcome> {
-    let screen = run_iterm(tty, "read", "")?;
+    let mut screen = run_iterm(tty, "read", "")?;
     if screen == "no-iterm" || screen == "no-match" {
         return Ok(outcome(&screen));
     }
-    let (reason, prompt_line) = screen_check(&screen);
+    let (mut reason, mut prompt_line) = screen_check(&screen);
+    if reason == Some("no-prompt") {
+        // The prompt may not have been drawn yet; one re-read after a beat
+        // catches it instead of reporting a phantom "not empty".
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let reread = run_iterm(tty, "read", "")?;
+        if reread != "no-iterm" && reread != "no-match" {
+            screen = reread;
+            (reason, prompt_line) = screen_check(&screen);
+        }
+    }
     if let Some(reason) = reason {
         let mut details = Map::new();
         details.insert("last_prompt_line".into(), json!(prompt_line));
