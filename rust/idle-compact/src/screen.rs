@@ -324,7 +324,7 @@ fn unsafe_details(screen: &str, reason: &str, prompt_line: String) -> Value {
     details
 }
 
-fn shadow_mode() -> bool {
+pub fn shadow_mode() -> bool {
     std::env::var("IDLE_COMPACT").is_ok_and(|value| value == "shadow")
 }
 

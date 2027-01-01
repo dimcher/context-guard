@@ -827,7 +827,6 @@ class TestRegretPoolExclusion(unittest.TestCase):
         assert with_regret["/d"]["median_regret"] is None
 
 
-@unittest.skipIf(os.name == "nt", "idle-compact main() returns early on Windows")
 class TestIdleCompactWorkerArgs(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

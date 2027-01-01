@@ -55,6 +55,12 @@ pub fn find_terminal() -> R<Option<(String, i64)>> {
 }
 
 /// True when the process that owned the tty at queue time is gone or moved, so a new session or a shell may sit there.
+#[cfg(windows)]
+pub fn session_left_terminal(_tty: &str, _owner: Option<i64>) -> R<bool> {
+    Ok(false) // no tty/ps on Windows; the session file is the identity check
+}
+
+#[cfg(not(windows))]
 pub fn session_left_terminal(tty: &str, owner: Option<i64>) -> R<bool> {
     let Some(owner) = owner else {
         return Ok(false);

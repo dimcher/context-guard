@@ -2342,7 +2342,7 @@ print_windows_compiled_hint() {
 
 idle_compact_summary_line() {
     if is_windows; then
-        printf '  - %-16s (%s)\n' idle-compact "off on Windows: Claude Code's own idle compaction runs"
+        printf '  - %-16s (%s)\n' idle-compact "Notification + UserPromptSubmit auto-compaction (terminal window)"
         return 0
     fi
     summary_line idle-compact "Notification auto-compaction"

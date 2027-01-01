@@ -138,13 +138,29 @@ fn session_is_gone(job: &Job) -> R<bool> {
 }
 
 fn attempt_if_still_there(job: &Job) -> R<(String, Value)> {
-    if session_is_gone(job)? {
-        return Ok(("session-gone".to_string(), json!({"owner_pid": job.owner})));
+    #[cfg(windows)]
+    {
+        if crate::screen::shadow_mode() {
+            return Ok(("would-send".to_string(), json!({})));
+        }
+        if let Some(until) = active_pause()? {
+            return Ok(("paused-after-misses".to_string(), json!({"until": until})));
+        }
+        return Ok((
+            crate::windows::windows_compact_session(job.session_id),
+            json!({}),
+        ));
     }
-    if let Some(until) = active_pause()? {
-        return Ok(("paused-after-misses".to_string(), json!({"until": until})));
+    #[cfg(not(windows))]
+    {
+        if session_is_gone(job)? {
+            return Ok(("session-gone".to_string(), json!({"owner_pid": job.owner})));
+        }
+        if let Some(until) = active_pause()? {
+            return Ok(("paused-after-misses".to_string(), json!({"until": until})));
+        }
+        attempt_compact(job.tty)
     }
-    attempt_compact(job.tty)
 }
 
 /// IDLE_COMPACT_CONFIRM_SECONDS, else CONFIRM_SECONDS.
@@ -232,7 +248,15 @@ fn status_for(result: &str) -> &'static str {
 }
 
 fn finish_attempt(job: &Job, watch: &mut IdleWatch) -> R<()> {
+    #[cfg(windows)]
+    let (mut result, mut details) = attempt_if_still_there(job)?;
+    #[cfg(not(windows))]
     let (result, details) = attempt_if_still_there(job)?;
+    #[cfg(windows)]
+    if matches!(result.as_str(), "no-terminal" | "send-failed") {
+        thread::sleep(Duration::from_secs(1));
+        (result, details) = attempt_if_still_there(job)?;
+    }
     COMPACT_SENT.store(result == "sent", Ordering::SeqCst);
     finish_idle(
         job.session_id,
@@ -253,7 +277,13 @@ fn finish_attempt(job: &Job, watch: &mut IdleWatch) -> R<()> {
 
 fn compact_when_idle(job: &Job) -> R<()> {
     let mut watch = IdleWatch::new(job.path, start_offset(job.path, job.offset)?, job.mtime)?;
-    if !wait_for_idle(&mut watch, job)? {
+    let immediate = job.kwargs.is_some_and(|kwargs| {
+        kwargs
+            .get("immediate")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    });
+    if !immediate && !wait_for_idle(&mut watch, job)? {
         abandon_wait(job, &watch);
         return Ok(());
     }

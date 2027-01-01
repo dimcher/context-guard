@@ -64,6 +64,7 @@ HOOK_SPECS = (
     ("UserPromptSubmit", None, "ctxwarn", 15),
     ("UserPromptSubmit", None, "ctx-status", 10),
     ("UserPromptSubmit", None, "recall", 10),
+    ("UserPromptSubmit", None, "idle-compact", 15),
     ("Notification", "idle_prompt", "idle-compact", 15),
     ("Stop", None, "session-snapshot", 10),
 )

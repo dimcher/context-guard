@@ -1232,6 +1232,8 @@ def attempt_if_still_there(session_id, tty, owner):
     if os.name == "nt":
         # No tty/screen to check on Windows: the session file identifies the
         # session, and windows_compact_session types /compact into its terminal.
+        if shadow_mode():
+            return "would-send", {}
         until = active_pause()
         if until is not None:
             return "paused-after-misses", {"until": until}
@@ -1246,12 +1248,18 @@ def attempt_if_still_there(session_id, tty, owner):
 
 def compact_when_idle(session_id, path, mtime, tty, outcome_kwargs=None, offset=None, owner=None):
     watch = IdleWatch(path, start_offset(path, offset), mtime)
-    if not wait_for_idle(watch, mtime, session_id):
+    immediate = bool(outcome_kwargs and outcome_kwargs.get("immediate"))
+    if not immediate and not wait_for_idle(watch, mtime, session_id):
         log({"result": "activity-during-wait", "tty": tty, **safe_watch_details(watch)})
         _record_worker_outcome(path, outcome_kwargs, compacted=False,
                                decision="activity-during-wait")
         return
     result, details = attempt_if_still_there(session_id, tty, owner)
+    # A Windows handle lookup can miss once (window not yet foreground); retry once
+    # instead of consuming the whole idle period on a transient no-terminal.
+    if os.name == "nt" and result in ("no-terminal", "send-failed"):
+        time.sleep(1)
+        result, details = attempt_if_still_there(session_id, tty, owner)
     WORKER_COMPACT_SENT["done"] = result == "sent"
     finish_idle(session_id, mtime, SHADOW_STATUS if result == "would-send" else "done",
                 compacted=result == "sent")
@@ -1727,7 +1735,7 @@ def paused_after_misses(outcome_kwargs):
 
 
 def run(payload):
-    if payload.get("notification_type") != "idle_prompt":
+    if "notification_type" in payload and payload.get("notification_type") != "idle_prompt":
         return
     close_lost_outcomes()
     path = payload.get("transcript_path")
@@ -1745,6 +1753,20 @@ def run(payload):
         "session_id": payload.get("session_id"),
         "tokens": tokens,
     }
+    if "notification_type" not in payload:
+        # UserPromptSubmit: an active session never idles, so the idle path alone
+        # never fires. Above the ceiling only (the absolute safety bound), queue
+        # an immediate compact instead of waiting out the idle period.
+        if tokens >= ceiling and not session_has_ended(payload.get("session_id")):
+            log({"result": "needs-compact-active", "tokens": tokens})
+            if paused_after_misses(outcome_kwargs):
+                return
+            outcome_kwargs["immediate"] = True
+            record_session_outcome(compacted=None, would_compact=True, **outcome_kwargs)
+            queue_compact(payload, outcome_kwargs)
+        else:
+            log({"result": "skipped-active", "tokens": tokens})
+        return
     if needs_compact(payload) and not session_has_ended(payload.get("session_id")):
         log({"result": "needs-compact", "tokens": tokens})
         if paused_after_misses(outcome_kwargs):
@@ -1883,6 +1905,9 @@ def is_live_session(data):
 def live_files_mentioning(session_id):
     paths = glob.glob(os.path.join(CLAUDE_SESSIONS_DIR, "*.json"))
     files = [data for data in map(read_session_file, paths) if data and mentions_session(data, session_id)]
+    if os.name == "nt":
+        # No ps on Windows: a session file whose sessionId is this session is live.
+        return [data for data in files if is_current_session(data, session_id)]
     return [data for data in files if is_live_session(data)]
 
 
@@ -1987,6 +2012,13 @@ def compact_in(tty, terminals):
         return "iterm-timeout", {}
 
 
+def powershell_exe():
+    """`powershell` (5.1) when present, else `pwsh` (7+) — a pwsh-only machine has no `powershell`."""
+    import shutil
+
+    return "powershell" if shutil.which("powershell") else "pwsh"
+
+
 def windows_terminal_handle(pid):
     """The main window handle of the terminal hosting the Claude process, or None."""
     script = (
@@ -1999,7 +2031,7 @@ def windows_terminal_handle(pid):
     )
     try:
         out = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            [powershell_exe(), "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True, text=True, timeout=10,
         )
     except (OSError, subprocess.SubprocessError):
@@ -2026,7 +2058,7 @@ def windows_send_compact(handle):
     )
     try:
         out = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            [powershell_exe(), "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True, text=True, timeout=10,
         )
     except (OSError, subprocess.SubprocessError):
@@ -2034,14 +2066,27 @@ def windows_send_compact(handle):
     return out.returncode == 0
 
 
+def windows_session_pid(session_id):
+    """Pid of the session's own terminal process: prefer the file whose sessionId is this
+    session, else the newest file mentioning it (formerNames after /resume)."""
+    files = session_files(session_id)
+    if not files:
+        return None
+    current = [data for data in files if is_current_session(data, session_id)]
+    pool = current or files
+    best = max(pool, key=lambda data: data.get("startedAt") if isinstance(data.get("startedAt"), (int, float)) else 0)
+    pid = best.get("pid")
+    return pid if isinstance(pid, int) and pid > 1 else None
+
+
 def windows_compact_session(session_id):
     """The panel's per-session Compact button on Windows: type /compact into the session's terminal."""
-    files = session_files(session_id)
-    pid = files[0].get("pid") if files else None
-    if not isinstance(pid, int) or pid <= 1:
+    pid = windows_session_pid(session_id)
+    if pid is None:
         return "no-terminal"
     handle = windows_terminal_handle(pid)
     if not handle:
+        log({"result": "windows-no-handle", "session_id": session_id, "pid": pid})
         return "no-terminal"
     return "sent" if windows_send_compact(handle) else "send-failed"
 

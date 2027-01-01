@@ -135,6 +135,16 @@ fn mentioning_files(session_id: &str) -> Vec<Value> {
         .collect()
 }
 
+#[cfg(windows)]
+fn live_files_mentioning(session_id: &str) -> Vec<Value> {
+    // No ps on Windows: a session file whose sessionId is this session is live.
+    mentioning_files(session_id)
+        .into_iter()
+        .filter(|data| is_current(data, session_id))
+        .collect()
+}
+
+#[cfg(not(windows))]
 fn live_files_mentioning(session_id: &str) -> Vec<Value> {
     mentioning_files(session_id)
         .into_iter()
