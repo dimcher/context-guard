@@ -38,6 +38,8 @@ on run argv
   set action to item 2 of argv
   set expectedPath to item 3 of argv
   set appPath to item 4 of argv
+  set focusText to ""
+  if (count of argv) >= 5 then set focusText to item 5 of argv
   if appPath is "" then set appPath to "iTerm2"
   if application appPath is not running then return "no-iterm"
   using terms from application "iTerm2"
@@ -54,7 +56,8 @@ on run argv
             end considering
             if not unchanged then return "screen-changed"
             if action is "send" then
-              tell s to write text "/compact"
+              set commandText to "/compact" & (if focusText is "" then "" else " keep: " & focusText end if)
+              tell s to write text commandText
               return "sent"
             end if
             return "same"
@@ -84,7 +87,7 @@ fn strip_osascript_newline(text: &str) -> String {
     text.strip_suffix('\n').unwrap_or(text).to_string()
 }
 
-fn command_text(tty: &str, action: &str, expected: &str, app_path: &str) -> String {
+fn command_text(tty: &str, action: &str, expected: &str, app_path: &str, focus: &str) -> String {
     let parts = [
         "osascript",
         "-e",
@@ -93,6 +96,7 @@ fn command_text(tty: &str, action: &str, expected: &str, app_path: &str) -> Stri
         action,
         expected,
         app_path,
+        focus,
     ];
     format!(
         "[{}]",
@@ -162,11 +166,17 @@ fn write_private(path: &PathBuf, bytes: &[u8]) -> std::io::Result<()> {
     file.write_all(bytes)
 }
 
-fn collect_output(tty: &str, action: &str, expected: &str, app_path: &str) -> R<String> {
+fn collect_output(
+    tty: &str,
+    action: &str,
+    expected: &str,
+    app_path: &str,
+    focus: &str,
+) -> R<String> {
     let screen = ExpectedScreen::create(action, expected)?;
     let path_arg = screen.arg();
     let mut child = Command::new("osascript")
-        .args(["-e", ITERM_SCRIPT, tty, action, &path_arg, app_path])
+        .args(["-e", ITERM_SCRIPT, tty, action, &path_arg, app_path, focus])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -174,12 +184,12 @@ fn collect_output(tty: &str, action: &str, expected: &str, app_path: &str) -> R<
         .map_err(|error| io_text(&error, "osascript"))?;
     let stdout = child.stdout.take();
     let reader = thread::spawn(move || stdout.map(read_all).unwrap_or_default());
-    wait_or_kill(&mut child, [tty, action, &path_arg, app_path])?;
+    wait_or_kill(&mut child, [tty, action, &path_arg, app_path, focus])?;
     let bytes = reader.join().unwrap_or_default();
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn wait_or_kill(child: &mut std::process::Child, call: [&str; 4]) -> R<()> {
+fn wait_or_kill(child: &mut std::process::Child, call: [&str; 5]) -> R<()> {
     let deadline = Instant::now() + Duration::from_secs(OSASCRIPT_TIMEOUT_SECONDS);
     loop {
         if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
@@ -190,7 +200,7 @@ fn wait_or_kill(child: &mut std::process::Child, call: [&str; 4]) -> R<()> {
             let _ = child.wait();
             return Err(format!(
                 "Command '{}' timed out after {} seconds",
-                command_text(call[0], call[1], call[2], call[3]),
+                command_text(call[0], call[1], call[2], call[3], call[4]),
                 OSASCRIPT_TIMEOUT_SECONDS
             ));
         }
@@ -200,10 +210,10 @@ fn wait_or_kill(child: &mut std::process::Child, call: [&str; 4]) -> R<()> {
 
 /// Runs one iTerm2 action (read, check or send). The tty travels as argv and the expected screen as a temporary
 /// file named in argv, never in the script text, and check and send compare the live screen with `expected`
-/// inside the same AppleScript call.
-pub fn run_iterm(tty: &str, action: &str, expected: &str) -> R<String> {
+/// inside the same AppleScript call. The focus (a `keep:` line for /compact) also travels as argv.
+pub fn run_iterm(tty: &str, action: &str, expected: &str, focus: &str) -> R<String> {
     let app_path = iterm_app_path(tty);
-    let text = universal_newlines(&collect_output(tty, action, expected, &app_path)?);
+    let text = universal_newlines(&collect_output(tty, action, expected, &app_path, focus)?);
     Ok(strip_osascript_newline(&text))
 }
 
@@ -334,18 +344,18 @@ pub fn shadow_mode() -> bool {
     std::env::var("IDLE_COMPACT").is_ok_and(|value| value == "shadow")
 }
 
-fn send_or_shadow(tty: &str, screen: &str) -> R<String> {
+fn send_or_shadow(tty: &str, screen: &str, focus: &str) -> R<String> {
     if shadow_mode() {
         return Ok("would-send".to_string());
     }
-    Ok(strip(&run_iterm(tty, "send", screen)?).to_string())
+    Ok(strip(&run_iterm(tty, "send", screen, focus)?).to_string())
 }
 
 /// The result text and the extra log fields of one compact attempt.
-pub fn attempt_compact(tty: &str) -> R<(String, Value)> {
-    let screen = run_iterm(tty, "read", "")?;
+pub fn attempt_compact(tty: &str, focus: &str) -> R<(String, Value)> {
+    let screen = run_iterm(tty, "read", "", "")?;
     match screen_check(&screen) {
-        (None, _) => Ok((send_or_shadow(tty, &screen)?, json!({}))),
+        (None, _) => Ok((send_or_shadow(tty, &screen, focus)?, json!({}))),
         (Some(reason), prompt_line) => Ok((
             "screen-not-safe".to_string(),
             unsafe_details(&screen, reason, prompt_line),

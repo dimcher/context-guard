@@ -1017,7 +1017,7 @@ class TestIdleCompactScreenReasons(unittest.TestCase):
     def test_send_passes_the_screen_that_was_judged_safe(self):
         calls = []
 
-        def fake_iterm(tty, action, expected=""):
+        def fake_iterm(tty, action, expected="", focus=""):
             calls.append((action, expected))
             return "❯\n" if action == "read" else "sent"
 
@@ -1027,7 +1027,7 @@ class TestIdleCompactScreenReasons(unittest.TestCase):
         assert calls == [("read", ""), ("send", "❯\n")]
 
     def test_screen_changed_before_send_is_reported_not_sent(self):
-        def fake_iterm(tty, action, expected=""):
+        def fake_iterm(tty, action, expected="", focus=""):
             return "❯\n" if action == "read" else "screen-changed"
 
         with patch.object(self.mod, "run_iterm", side_effect=fake_iterm):
@@ -1092,7 +1092,7 @@ class IdleCompactWorkerCase(unittest.TestCase):
             return json.load(handle)
 
     def run_worker(self, iterm_answer="sent", append_on_send=None, mtime=1.0):
-        def fake_iterm(tty, action, expected=""):
+        def fake_iterm(tty, action, expected="", focus=""):
             if action == "read":
                 return "❯\n"
             if append_on_send:
@@ -1107,7 +1107,7 @@ class TestIdleCompactShadow(IdleCompactWorkerCase):
     def test_shadow_does_not_send_and_logs_would_send(self):
         calls = []
 
-        def fake_iterm(tty, action, expected=""):
+        def fake_iterm(tty, action, expected="", focus=""):
             calls.append(action)
             return "❯\n"
 
@@ -1205,7 +1205,7 @@ class TestIdleCompactWorkerError(IdleCompactWorkerCase):
         assert self.last_outcome()["decision"] == "worker-error"
 
     def fail_in_confirm_phase(self, target):
-        def fake_iterm(tty, action, expected=""):
+        def fake_iterm(tty, action, expected="", focus=""):
             return "❯\n" if action == "read" else "sent"
 
         with (
@@ -1461,7 +1461,7 @@ class TestIdleCompactConfirmation(IdleCompactWorkerCase):
         assert "_confirm" not in self.state()
 
     def test_no_boundary_and_a_gone_session_is_unconfirmed_not_a_miss(self):
-        def fake_iterm(tty, action, expected=""):
+        def fake_iterm(tty, action, expected="", focus=""):
             return "❯\n" if action == "read" else "sent"
 
         with (
@@ -1581,7 +1581,7 @@ class TestIdleCompactPause(IdleCompactWorkerCase):
             self.run_worker()
         calls = []
 
-        def fake_iterm(tty, action, expected=""):
+        def fake_iterm(tty, action, expected="", focus=""):
             calls.append(action)
             return "❯\n"
 

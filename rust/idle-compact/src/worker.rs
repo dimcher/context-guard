@@ -159,7 +159,7 @@ fn attempt_if_still_there(job: &Job) -> R<(String, Value)> {
         if let Some(until) = active_pause()? {
             return Ok(("paused-after-misses".to_string(), json!({"until": until})));
         }
-        attempt_compact(job.tty)
+        attempt_compact(job.tty, &crate::transcript::compact_focus(&job.path))
     }
 }
 

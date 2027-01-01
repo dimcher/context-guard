@@ -1363,7 +1363,7 @@ class TestDetachedWorker(ParityCase):
         return {"FAKE_PS_TABLE": str(path)}
 
     def bundle_args(self, lines):
-        return [line.split("|")[3] for line in lines if line.startswith("6|")]
+        return [line.split("|")[3] for line in lines if line.startswith("7|")]
 
     def test_the_bundle_found_by_the_parent_walk_is_passed_with_the_dev_tty(self):
         spaced = "/Users/x/My Apps/iTerm.app"
@@ -1376,7 +1376,7 @@ class TestDetachedWorker(ParityCase):
         )
         (python, _), (rust, _) = self.run_both(table)
         self.assert_parity(python, rust)
-        expected = [f"6|read|/dev/ttys099|{spaced}|empty", f"6|send|/dev/ttys099|{spaced}|file"]
+        expected = [f"7|read|/dev/ttys099|{spaced}|empty", f"7|send|/dev/ttys099|{spaced}|file"]
         assert self.argv_runs[0] == expected
         assert self.argv_runs[1] == expected
         assert "iterm-bundle" not in self.results(python)
