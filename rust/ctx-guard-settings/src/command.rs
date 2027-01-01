@@ -30,7 +30,7 @@ const FAST_START_SCRIPTS: [&str; 8] = [
 pub const READ_ONLY_MATCHER: &str = "Read";
 
 /// Hook script name -> compiled binary under ~/.claude/scripts/bin.
-const COMPILED: [(&str, &str); 8] = [
+const COMPILED: [(&str, &str); 9] = [
     ("context-guard", "context-guard"),
     ("bash-budget", "bash-budget"),
     ("output-budget", "output-budget"),
@@ -39,6 +39,7 @@ const COMPILED: [(&str, &str); 8] = [
     ("ctx-status", "ctx-status"),
     ("session-snapshot", "session-snapshot"),
     ("recall", "recall"),
+    ("ctx-statusline", "ctx-statusline"),
 ];
 
 pub struct Spec {
@@ -104,7 +105,7 @@ pub fn can_run(spec: &Spec, python: &str) -> bool {
     (!python.is_empty() || compiled_binary(spec.script).is_some()) && !is_kept_script(spec.script)
 }
 
-fn compiled_binary(script: &str) -> Option<&'static str> {
+pub(crate) fn compiled_binary(script: &str) -> Option<&'static str> {
     COMPILED
         .iter()
         .find(|(name, _)| *name == script)

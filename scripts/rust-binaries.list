@@ -14,3 +14,4 @@ calibrate-thresholds
 context-guard-config
 ctx-guard-cli
 context-base
+ctx-statusline

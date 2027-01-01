@@ -1,4 +1,6 @@
-use crate::command::{build_entry, can_run, hook_command, Spec, HOOK_SPECS, READ_ONLY_MATCHER};
+use crate::command::{
+    build_entry, can_run, compiled_binary, hook_command, Spec, HOOK_SPECS, READ_ONLY_MATCHER,
+};
 use crate::ours::{is_our_statusline, is_ours, our_script_name};
 use crate::shlex::is_py_space;
 use crate::surrogates::Surrogates;
@@ -204,9 +206,10 @@ fn remove_event(hooks: &mut [(String, Value)], index: usize, wiring: &Wiring) ->
 }
 
 /// Set our statusLine only when the user has none; never overwrite theirs.
-/// Without Python there is no compiled statusline, so there is nothing to wire.
+/// Without Python the compiled statusline binary is wired instead; with
+/// neither, there is nothing to wire.
 pub fn merge_statusline(settings: &mut Value, wiring: &Wiring) {
-    if wiring.python.is_empty() {
+    if wiring.python.is_empty() && compiled_binary("ctx-statusline").is_none() {
         return;
     }
     let Value::Dict(pairs) = settings else {
@@ -275,7 +278,7 @@ mod tests {
     }
 
     fn merged(text: &str) -> Value {
-        let mut settings = parse(text).ok().expect("parses");
+        let mut settings = parse(text).expect("parses");
         merge_hooks(&mut settings, &wiring());
         settings
     }

@@ -5,8 +5,8 @@
 `skills/ctxGuard/SKILL.md` are what Copilot and Claude read before acting.
 Nothing else tested them, so they drifted: the prompt ran `ctx-status` with
 no stdin (it prints nothing without a `/ctx-status` payload), the dashboard
-instructions claimed the dashboard was built from Rust crates, and the
-twin rule forgot `ctx-statusline` has no Rust twin. These tests pin the
+instructions claimed the dashboard was built from Rust crates, and
+`ctx-statusline` was the one hook with no Rust twin. These tests pin the
 facts those files state.
 """
 
@@ -56,10 +56,13 @@ class TestCopilotInstructions(unittest.TestCase):
             with self.subTest(crate=crate):
                 assert crate in text, f"{crate} missing from copilot-instructions.md"
 
-    def test_statusline_is_the_one_hook_without_a_twin(self):
-        text = read(COPILOT)
-        assert "ctx-statusline" in text
-        assert "no Rust twin" in text or "Python-only" in text
+    def test_statusline_has_a_twin(self):
+        # Every hook has a Rust twin now; the docs must not claim an exception.
+        assert "ctx-statusline" in read(COPILOT)
+        assert "no Rust twin" not in read(COPILOT)
+        assert "ctx-statusline" in (ROOT / "scripts" / "rust-binaries.list").read_text(
+            encoding="utf-8"
+        )
 
 
 class TestAgentsLayout(unittest.TestCase):
@@ -84,15 +87,15 @@ class TestStatusPrompt(unittest.TestCase):
 
 
 class TestPathInstructions(unittest.TestCase):
-    def test_hooks_instructions_except_statusline(self):
+    def test_hooks_instructions_name_the_twin_rule(self):
         text = read(ROOT / ".github" / "instructions" / "hooks.instructions.md")
-        assert "ctx-statusline" in text
-        assert "no twin" in text or "Python-only" in text
+        assert "Rust twin" in text
+        assert "no twin" not in text
 
-    def test_rust_instructions_except_statusline(self):
+    def test_rust_instructions_name_the_twin_rule(self):
         text = read(ROOT / ".github" / "instructions" / "rust.instructions.md")
-        assert "ctx-statusline" in text
-        assert "no twin" in text or "Python-only" in text
+        assert "Rust twin" in text or "compiled twin" in text
+        assert "no twin" not in text
 
     def test_dashboard_instructions_name_the_real_servers(self):
         text = read(ROOT / ".github" / "instructions" / "dashboard.instructions.md")
