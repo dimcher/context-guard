@@ -287,6 +287,155 @@ class TestWindowsCompactSession(unittest.TestCase):
         assert result == "send-failed"
 
 
+class TestWindowsIdleCompact(unittest.TestCase):
+    """Regression: main() used to return early on Windows, so the idle path
+    never queued a worker and the 60k/120k thresholds never fired."""
+
+    @classmethod
+    def setUpClass(cls):
+        with patch.dict(os.environ, {"IDLE_COMPACT": "off"}):
+            cls.mod = load_hook("idle-compact")
+
+    def test_main_does_not_bail_on_windows(self):
+        import io
+
+        class FakeStdin:
+            buffer = io.BytesIO(b"{}")
+
+        with (
+            patch.object(self.mod.os, "name", "nt"),
+            patch.object(sys, "argv", ["idle-compact"]),
+            patch.object(sys, "stdin", FakeStdin()),
+            patch.object(self.mod, "run") as run,
+            patch.object(self.mod, "log"),
+        ):
+            self.mod.os.environ.pop("IDLE_COMPACT", None)
+            self.mod.main()
+        run.assert_called_once()
+
+    def test_attempt_on_windows_uses_the_session_terminal(self):
+        with (
+            patch.object(self.mod.os, "name", "nt"),
+            patch.object(self.mod, "windows_compact_session", return_value="sent") as send,
+            patch.object(
+                self.mod, "session_is_gone", side_effect=AssertionError("tty check on Windows")
+            ),
+            patch.object(
+                self.mod, "attempt_compact", side_effect=AssertionError("iTerm on Windows")
+            ),
+            patch.object(self.mod, "active_pause", return_value=None),
+        ):
+            result, details = self.mod.attempt_if_still_there("abc", "", None)
+        assert result == "sent"
+        assert details == {}
+        send.assert_called_once_with("abc")
+
+    def test_queue_on_windows_needs_no_tty(self):
+        with (
+            patch.object(self.mod.os, "name", "nt"),
+            patch.object(self.mod, "find_terminal", side_effect=AssertionError("ps on Windows")),
+            patch.object(self.mod, "claim_idle", return_value=True),
+            patch.object(self.mod, "spawn_worker") as spawn,
+            patch.object(self.mod, "log"),
+        ):
+            self.mod.queue_compact({"session_id": "abc", "transcript_path": __file__})
+        assert spawn.call_args[0][3] == ""  # tty: worker finds the window itself
+
+    def test_session_left_terminal_on_windows_is_false_without_ps(self):
+        with (
+            patch.object(self.mod.os, "name", "nt"),
+            patch.object(self.mod, "process_info", side_effect=AssertionError("ps on Windows")),
+        ):
+            assert self.mod.session_left_terminal("", 4242) is False
+
+    def test_shadow_on_windows_types_nothing(self):
+        with (
+            patch.object(self.mod.os, "name", "nt"),
+            patch.dict(self.mod.os.environ, {"IDLE_COMPACT": "shadow"}),
+            patch.object(
+                self.mod, "windows_compact_session", side_effect=AssertionError("typed in shadow")
+            ),
+        ):
+            result, _ = self.mod.attempt_if_still_there("abc", "", None)
+        assert result == "would-send"
+
+    def test_windows_session_pid_prefers_current_session_file(self):
+        files = [
+            {"pid": 111, "sessionId": "other", "startedAt": 9_000_000_000_000},
+            {"pid": 222, "sessionId": "abc", "startedAt": 1_000_000_000_000},
+            {"pid": 333, "sessionId": "abc", "startedAt": 2_000_000_000_000},
+        ]
+        with patch.object(self.mod, "session_files", return_value=files):
+            assert self.mod.windows_session_pid("abc") == 333
+
+    def test_windows_session_pid_falls_back_to_newest_mention(self):
+        files = [
+            {
+                "pid": 111,
+                "sessionId": "other",
+                "startedAt": 1_000_000_000_000,
+                "formerNames": [{"sessionId": "abc"}],
+            },
+            {
+                "pid": 222,
+                "sessionId": "other",
+                "startedAt": 3_000_000_000_000,
+                "formerNames": [{"sessionId": "abc"}],
+            },
+        ]
+        with patch.object(self.mod, "session_files", return_value=files):
+            assert self.mod.windows_session_pid("abc") == 222
+
+    def test_powershell_exe_prefers_powershell_then_pwsh(self):
+        with patch(
+            "shutil.which", side_effect=lambda name: "/x/" + name if name == "powershell" else None
+        ):
+            assert self.mod.powershell_exe() == "powershell"
+        with patch(
+            "shutil.which", side_effect=lambda name: "/x/" + name if name == "pwsh" else None
+        ):
+            assert self.mod.powershell_exe() == "pwsh"
+
+    def test_live_files_on_windows_uses_session_file_not_ps(self):
+        folder = tempfile.mkdtemp()
+        Path(folder, "111.json").write_text(json.dumps({"pid": 111, "sessionId": "abc"}))
+        Path(folder, "222.json").write_text(json.dumps({"pid": 222, "sessionId": "other"}))
+        with (
+            patch.object(self.mod, "CLAUDE_SESSIONS_DIR", folder),
+            patch.object(self.mod.os, "name", "nt"),
+            patch.object(self.mod, "is_live_session", side_effect=AssertionError("ps on Windows")),
+        ):
+            assert [d["pid"] for d in self.mod.live_files_mentioning("abc")] == [111]
+
+    def test_active_prompt_above_ceiling_queues_immediate(self):
+        with (
+            patch.object(self.mod, "context_tokens", return_value=200_000),
+            patch.object(self.mod, "session_has_ended", return_value=False),
+            patch.object(self.mod, "paused_after_misses", return_value=False),
+            patch.object(self.mod, "record_session_outcome"),
+            patch.object(self.mod, "queue_compact") as queue,
+            patch.object(self.mod, "log"),
+            patch.object(self.mod, "close_lost_outcomes"),
+            patch.object(self.mod, "measure_regret"),
+        ):
+            self.mod.run({"session_id": "abc", "transcript_path": __file__, "cwd": "/p"})
+        kwargs = queue.call_args[0][1]
+        assert kwargs["immediate"] is True
+        assert kwargs["tokens"] == 200_000
+
+    def test_active_prompt_below_ceiling_queues_nothing(self):
+        with (
+            patch.object(self.mod, "context_tokens", return_value=10_000),
+            patch.object(
+                self.mod, "queue_compact", side_effect=AssertionError("queued below ceiling")
+            ),
+            patch.object(self.mod, "log"),
+            patch.object(self.mod, "close_lost_outcomes"),
+            patch.object(self.mod, "measure_regret"),
+        ):
+            self.mod.run({"session_id": "abc", "transcript_path": __file__, "cwd": "/p"})
+
+
 class TestSessionBaseTokens(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -371,17 +371,31 @@ fn transcript_mtime(path: &str) -> R<f64> {
 fn queue_compact(path: &str, session_id: &str, kwargs: &Map<String, Value>) -> R<()> {
     let mtime = transcript_mtime(path)?;
     let offset = crate::watch::file_size(path)?;
-    let Some((tty, owner)) = find_terminal()? else {
-        log(json!({"result": "no-tty"}));
-        record_worker_outcome(path, Some(kwargs), false, "no-tty");
-        return Ok(());
+    #[cfg(windows)]
+    let (tty, owner): (String, Option<i64>) = (String::new(), None);
+    #[cfg(not(windows))]
+    let (tty, owner) = match find_terminal()? {
+        Some((tty, owner)) => (tty, Some(owner)),
+        None => {
+            log(json!({"result": "no-tty"}));
+            record_worker_outcome(path, Some(kwargs), false, "no-tty");
+            return Ok(());
+        }
     };
     if !claim_idle(session_id, mtime, path)? {
         log(json!({"result": "already-handled"}));
         record_worker_outcome(path, Some(kwargs), false, "already-handled");
         return Ok(());
     }
-    spawn_worker(session_id, path, mtime, &tty, kwargs, offset, owner)?;
+    spawn_worker(
+        session_id,
+        path,
+        mtime,
+        &tty,
+        kwargs,
+        offset,
+        owner.unwrap_or(0),
+    )?;
     log(json!({"result": "queued", "tty": tty}));
     Ok(())
 }
@@ -469,8 +483,10 @@ fn handle_skipped(tokens: i64, kwargs: &Map<String, Value>) {
 }
 
 pub fn run(payload: &Payload) -> R<()> {
-    if payload.get("notification_type").and_then(Value::as_str) != Some("idle_prompt") {
-        return Ok(());
+    if let Some(kind) = payload.get("notification_type").and_then(Value::as_str) {
+        if kind != "idle_prompt" {
+            return Ok(());
+        }
     }
     close_lost_outcomes();
     let path = text_field(payload, "transcript_path")?;
@@ -483,7 +499,25 @@ pub fn run(payload: &Payload) -> R<()> {
     let configured_ceiling = settings::ceiling();
     let ceiling = effective_ceiling(threshold, configured_ceiling);
     settings::log_unused_trigger(threshold, configured_ceiling, ceiling);
-    let kwargs = outcome_kwargs(payload, tokens, threshold, ceiling, source);
+    let mut kwargs = outcome_kwargs(payload, tokens, threshold, ceiling, source);
+    if payload.get("notification_type").is_none() {
+        // UserPromptSubmit: an active session never idles, so the idle path alone
+        // never fires. Above the ceiling only, queue an immediate compact.
+        if tokens >= ceiling && !session_has_ended(session_id_of(payload).as_deref()) {
+            kwargs.insert("immediate".into(), json!(true));
+            log(json!({"result": "needs-compact-active", "tokens": tokens}));
+            if paused_after_misses(&kwargs, tokens)? {
+                return Ok(());
+            }
+            record_session_outcome(&from_kwargs(&kwargs, json!(tokens), Value::Null, None));
+            if let Some(path) = path.as_deref() {
+                queue_for_payload(payload, path, &kwargs)?;
+            }
+        } else {
+            log(json!({"result": "skipped-active", "tokens": tokens}));
+        }
+        return Ok(());
+    }
     if needs_compact(path.as_deref(), tokens)?
         && !session_has_ended(session_id_of(payload).as_deref())
     {

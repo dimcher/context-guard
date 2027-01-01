@@ -27,6 +27,8 @@ mod state;
 mod transcript;
 mod tty;
 mod watch;
+#[cfg(windows)]
+mod windows;
 mod worker;
 
 use ctx_guard_common::crash::guard;

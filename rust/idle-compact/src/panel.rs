@@ -98,11 +98,20 @@ fn log_panel_compact(
 }
 
 fn compact_session_now(session_id: &str) -> R<String> {
-    let terminals = session_terminals(session_id);
-    let tty = single_terminal(&terminals);
-    let (result, details) = compact_in(tty, &terminals)?;
-    log_panel_compact(&result, tty, session_id, details);
-    Ok(result)
+    #[cfg(windows)]
+    {
+        let result = crate::windows::windows_compact_session(session_id);
+        log_panel_compact(&result, None, session_id, Map::new());
+        return Ok(result);
+    }
+    #[cfg(not(windows))]
+    {
+        let terminals = session_terminals(session_id);
+        let tty = single_terminal(&terminals);
+        let (result, details) = compact_in(tty, &terminals)?;
+        log_panel_compact(&result, tty, session_id, details);
+        Ok(result)
+    }
 }
 
 fn exit_code(result: &str) -> i32 {

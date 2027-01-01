@@ -48,7 +48,7 @@ For options, manual setup, Rust-only install and Windows details, see [docs/inst
 
 ## Requirements
 
-Claude Code, installed and configured. The hooks run as compiled Rust binaries; Python is not needed (only the test suite uses it). Auto-compaction types `/compact` into the terminal (iTerm2, Terminal.app, Ghostty, WezTerm, VS Code, …); on Windows Claude Code's own idle compaction runs instead.
+Claude Code, installed and configured. The hooks run as compiled Rust binaries; Python is not needed (only the test suite uses it). Auto-compaction types `/compact` into the terminal (iTerm2, Terminal.app, Ghostty, WezTerm, VS Code, …); on Windows it types into the session's terminal window instead.
 
 The hooks are Claude Code hook events, so they run inside Claude Code only. Copilot users get the same guidance through `.github/copilot-instructions.md` (Copilot CLI and VS Code Copilot read it automatically); the hooks themselves do not fire in Copilot.
 

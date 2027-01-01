@@ -46,9 +46,9 @@ Run interactively, `install.ps1` first offers to install the GitHub CLI with win
 
 The installer puts `%USERPROFILE%\.claude\scripts\bin` on your Windows user PATH and writes `ctx-guard.cmd` there, so `ctx-guard` runs in CMD, PowerShell and Git Bash. Open a new window after the install. `--no-path` (or `CTX_GUARD_NO_PATH=1`) skips the PATH change; then run `%USERPROFILE%\.claude\scripts\bin\ctx-guard.cmd`. To see the web dashboard, run `ctx-guard dashboard start` and open http://127.0.0.1:8765.
 
-On Windows you get the context warnings, Read and output budgets, stats, the web dashboard and the tray app (see below). This part stays macOS only:
+On Windows you get the context warnings, Read and output budgets, stats, the web dashboard and the tray app (see below). Auto-compaction and the Compact buttons work too:
 
-- **Auto-compaction and the Compact buttons**: they type `/compact` into the terminal (iTerm2 and Terminal.app via AppleScript, any other terminal by writing to its tty). On Windows the idle-compact hook does nothing; Claude Code's own idle compaction runs instead. To make it compact earlier than its default of 200k tokens, set `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` in the `env` block of `~/.claude/settings.json`.
+- **Auto-compaction**: it types `/compact` into the terminal (iTerm2 and Terminal.app via AppleScript, any other terminal by writing to its tty). On Windows it types into the session's terminal window through PowerShell, using the same 60k/120k thresholds as macOS. To make it compact earlier than its default of 200k tokens, set `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` in the `env` block of `~/.claude/settings.json`.
 - **The Compact session button** in the tray app panel.
 
 The compiled hooks do install on Windows, as `.exe` files from the release (or built with cargo), for every hook but idle-compact. Without Python, idle-compact stays wired and exits at once, since it has no Windows build.
