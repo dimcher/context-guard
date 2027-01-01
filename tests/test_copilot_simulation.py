@@ -147,9 +147,7 @@ class TestApplyToGlobs(unittest.TestCase):
         self.assertEqual(
             copilot_instructions_for("rust/ctxwarn/src/main.rs"), ["rust.instructions.md"]
         )
-        self.assertEqual(
-            copilot_instructions_for("install.sh"), ["windows.instructions.md"]
-        )
+        self.assertEqual(copilot_instructions_for("install.sh"), ["windows.instructions.md"])
         self.assertEqual(
             copilot_instructions_for("scripts/package-tray-windows.sh"),
             ["windows.instructions.md"],
