@@ -1735,7 +1735,7 @@ def paused_after_misses(outcome_kwargs):
 
 
 def run(payload):
-    if "notification_type" in payload and payload.get("notification_type") != "idle_prompt":
+    if payload.get("notification_type") is not None and payload.get("notification_type") != "idle_prompt":
         return
     close_lost_outcomes()
     path = payload.get("transcript_path")
@@ -1753,7 +1753,7 @@ def run(payload):
         "session_id": payload.get("session_id"),
         "tokens": tokens,
     }
-    if "notification_type" not in payload:
+    if payload.get("notification_type") is None:
         # UserPromptSubmit: an active session never idles, so the idle path alone
         # never fires. Above the ceiling only (the absolute safety bound), queue
         # an immediate compact instead of waiting out the idle period.
