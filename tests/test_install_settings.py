@@ -2118,7 +2118,12 @@ class TestCompiledFallback(unittest.TestCase):
             for e in merged_settings["hooks"]["UserPromptSubmit"]
             for h in e["hooks"]
         ]
-        assert scripts == ["/other/ctxwarn", "/other/ctx-status", "/other/recall", "/other/idle-compact"]
+        assert scripts == [
+            "/other/ctxwarn",
+            "/other/ctx-status",
+            "/other/recall",
+            "/other/idle-compact",
+        ]
 
     def test_the_old_exec_shape_is_still_recognised_and_replaced(self):
         import ctx_guard_settings
